@@ -13,7 +13,7 @@ import { DateSheet } from '../line/DateSheet';
 import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { useOptionalTaskActions, useTaskActions } from '../actions/TaskActions';
-import { FolderForm, FolderTitle } from './FolderForm';
+import { FolderForm, FolderSettingsSheet, InlineFolderTitle } from './FolderForm';
 import { PlanEntry } from '../authoring/PlanEntry';
 import { useFlows, type FlowAccess } from '../flows/FlowContext';
 import { useFirstCut } from '../FirstCut';
@@ -26,7 +26,8 @@ import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { usePreview, snack, v4Part } from '../today/preview-context';
 import { undoLast } from '../today/undo-last';
-import { SheetHead, SheetSection } from '../today/SheetShell';
+import { SheetHead, SheetSection, useSheetClose } from '../today/SheetShell';
+import head from './FolderHead.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import { I3_WEEK_PICK, V14_FOLDER_ARCHIVE, V14_UI } from '../v14-flag';
 import { weekPickRows } from '../actions/week-pick';
@@ -58,6 +59,8 @@ type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];d
   sideOpen?:boolean;backToToday?:()=>void;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
   newFolder?:number;folderMenu?:number;
+  /** 폴더 화면 1차: count up when the top bar's 전체 폴더 (700–959px) is pressed: the folder drawer opens. */
+  folderDrawer?:number;
   /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
   folderView?:number;
   /** Folder list and detail use today's last change (null: nothing to undo, '': no title). */
@@ -85,6 +88,11 @@ function daysLabel(days:number,name:string|null=null,todayLabel='오늘') {
   if(days>0)return name?name+'까지 '+days+'일':days+'일 남음';
   if(days===0)return name?'오늘 '+name:todayLabel;
   return (name?name+' ':'')+(-days)+'일 지남';
+}
+/** 폴더 화면 1차: the head's one progress line ('4개 중 1개 끝냄 · 밀린 일 1 · 기준 날 1월 22일 (39일 남음)'), no count twice. */
+export function folderProgressLine({total,done,late,base}:{total:number;done:number;late:number;base:{name:string;day:string;left:number|null}|null}) {
+  return [total?total+'개 중 '+done+'개 끝냄':'아직 할 일 없음',late>0?'밀린 일 '+late:'',
+    base?base.name+' '+base.day+(base.left!==null?' ('+daysLabel(base.left)+')':''):''].filter(Boolean).join(' · ');
 }
 function ProgressRing({done,total,color}:{done:number;total:number;color:string|null}) {
   const percent=total?Math.round(done*100/total):0;
@@ -138,6 +146,62 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,hasFlow=false,
     </div>
     <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
   </SheetSection></div>;
+}
+/**
+ * 폴더 화면 1차 (12/14): the folder page's ⋯ on the default screen. 이름 바꾸기 · 폴더 설정 · Flow로 보내기 · 내보내기, then
+ * 폴더 지우기 in red under a line. Every action the old head showed as a button is here or on the head. No hooks.
+ */
+export function FolderMoreMenu({title,readOnly,rename,settings,sendFlow,exportFolder,remove,close}:{title:string;readOnly:boolean;
+  rename:()=>void;settings:()=>void;sendFlow?:()=>void;exportFolder?:()=>void;remove:()=>void;close:()=>void}) {
+  const act=(run:()=>void)=>()=>{close();run();};
+  return <div className={styles.overlay} onClick={close}><SheetSection close={close} className={styles.sheet} role="dialog" aria-modal="true"
+    aria-label="폴더 메뉴" data-folder-more="" onClick={e=>e.stopPropagation()}>
+    <h2>{title}</h2>
+    <div className={head.menu}>
+      <button type="button" disabled={readOnly} data-folder-more-item="rename" onClick={act(rename)}>이름 바꾸기</button>
+      <button type="button" disabled={readOnly} data-folder-more-item="settings" onClick={act(settings)}>폴더 설정</button>
+      {sendFlow && <button type="button" disabled={readOnly} data-folder-more-item="send-flow" onClick={act(sendFlow)}>Flow로 보내기</button>}
+      {exportFolder && <button type="button" data-folder-more-item="export" onClick={act(exportFolder)}>내보내기</button>}
+      <hr/>
+      <button type="button" className={head.danger} disabled={readOnly} data-folder-more-item="delete" onClick={act(remove)}>폴더 지우기</button>
+    </div>
+  </SheetSection></div>;
+}
+/** 폴더 화면 1차: '가져온 Flow ▾' on a folder made from a received Flow (기준 날 바꾸기 · 가져온 Flow 옵션 · 출처). No hooks. */
+export function ImportedFlowMenu({authorDeleted,readOnly,anchorLabel,paused,anchor,options,copy,link,close}:{authorDeleted:boolean;readOnly:boolean;
+  anchorLabel:string;paused:boolean;anchor?:()=>void;options?:()=>void;copy?:()=>void;link:string|null;close:()=>void}) {
+  const act=(run:()=>void)=>()=>{close();run();};
+  return <div className={styles.overlay} onClick={close}><SheetSection close={close} className={styles.sheet} role="dialog" aria-modal="true"
+    aria-label="가져온 Flow" data-folder-flow-menu="" onClick={e=>e.stopPropagation()}>
+    <h2>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'}</h2>
+    <p className={head.info}>받은 Flow로 만든 폴더예요{paused?' · 잠시 멈춤':''}</p>
+    <div className={head.menu}>
+      {anchor && <button type="button" disabled={readOnly} onClick={act(anchor)}>{anchorLabel} · 바꾸기</button>}
+      {options && <button type="button" disabled={readOnly} onClick={act(options)}>가져온 Flow 옵션</button>}
+      {copy && <button type="button" onClick={act(copy)}>출처 보기</button>}
+      {link && <a href={link} target="_blank" rel="noreferrer" onClick={close}>출처 링크 열기</a>}
+    </div>
+  </SheetSection></div>;
+}
+/**
+ * 폴더 화면 1차: 전체 폴더 on a narrow tablet (700–959px), where the folder page is one column. A drawer from the left that
+ * starts closed; picking a folder opens it and closes the drawer. Inner folders sit under their parent.
+ */
+export function FolderDrawer({folders,selected,open,close}:{folders:readonly TuFolder[];selected:string|null;open:(id:string)=>void;close:()=>void}) {
+  const box=useRef<HTMLElement>(null);
+  useSheetClose(close,box);
+  const live=folders.filter(row=>!row.deleted_at && !isFolderArchived(row));
+  const ids=new Set(live.map(row=>row.id));
+  const order=(a:TuFolder,b:TuFolder)=>Number(!!b.pinned)-Number(!!a.pinned) || (a.sort_key<b.sort_key?-1:a.sort_key>b.sort_key?1:0);
+  const tops=live.filter(row=>!row.parent_id || !ids.has(row.parent_id)).sort(order);
+  const row=(item:TuFolder,sub:boolean)=><button type="button" key={item.id} className={sub?head.sub:undefined} aria-current={selected===item.id?'page':undefined}
+    data-folder-drawer-item={item.id} onClick={()=>{close();open(item.id);}}><FolderIcon icon={item.icon} color={item.color} size={18}/><span>{item.title}</span></button>;
+  return <><div className={head.drawerScrim} onClick={close}/>
+    <aside ref={box} className={head.drawer} role="dialog" aria-modal="true" aria-label="전체 폴더" data-folder-drawer="">
+      <div className={head.drawerHead}><h2>전체 폴더</h2><button type="button" aria-label="닫기" onClick={close}>✕</button></div>
+      <div className={head.drawerBody}>{tops.length?tops.map(top=><div key={top.id}>{row(top,false)}
+        {live.filter(child=>child.parent_id===top.id).sort(order).map(child=>row(child,true))}</div>):<p className={head.drawerEmpty}>아직 폴더가 없어요</p>}</div>
+    </aside></>;
 }
 export function folderExtraWhens(previous: readonly TuWhen[], when: TuWhen): TuWhen[] {
   return [...previous.filter(item => item.do_unit !== when.do_unit || item.do_date !== when.do_date), when];
@@ -193,10 +257,12 @@ export function DeleteChoice({remove,cancel,count}:{remove:(withTasks:boolean)=>
       {count.stopping>0 && <small> · 기록이 있는 반복 {count.stopping}개는 멈추기만 해요</small>}</button>
     <button type="button" onClick={cancel}>취소</button></SheetSection></div>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,rename,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle,backToToday}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,rename,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
+  // 폴더 화면 1차: ⋯ → 이름 바꾸기 counts up to start the in-place rename; the default screen's ⋯ and 가져온 Flow ▾ sheets.
+  const [renameAsk,setRenameAsk]=useState(0),[more,setMore]=useState(false),[flowMenu,setFlowMenu]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
   // today-v4 & 여정판 1단계: folder menu sheet, journey summary vs full date-grouped list, Flow edit sheet.
   const preview=usePreview();
@@ -229,7 +295,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     });
     return ()=>{current=false;};
   }
-  const renameTitle=rename && !store.readOnly ? ()=>{afterInput(()=>rename(folder.id));} : undefined;
+  // 폴더 화면 1차: the title renames in place; a line being typed on the page is finished first (afterInput), as before.
+  const beforeRename=(edit:()=>void)=>{afterInput(edit);};
   useEffect(()=>{
     if(folderMenu===menuAsked.current)return;
     menuAsked.current=folderMenu;
@@ -245,7 +312,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const ownedFlow=flows?.state?.flows.find(f=>f.folderId===folder.id&&!f.archived&&!!f.draft);
   const {date:end,name:endName,imported}=folderTiming(folder,run);
   const summary=useMemo(()=>folderSummary(end===folder.end_date?folder:{...folder,end_date:end},tasks,day),[folder,end,tasks,day]);
-  const anchorLabel=(endName??'기준일')+' '+(end?shortDayWithWeekday(end)+'요일':'없음')+
+  const anchorLabel=(endName??'기준 날')+' '+(end?shortDayWithWeekday(end)+'요일':'없음')+
     (summary.remainingDays!==null&&!summary.finished&&!summary.ended?' · '+daysLabel(summary.remainingDays):'');
   const groups=useMemo(()=>{
     const dates=new Map<string,TuWhen>();
@@ -321,7 +388,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onLegacyExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
           onOpenFolder={open}
-          onRename={renameTitle}
+          onRename={rename && !store.readOnly ? () => setRenameAsk(n => n + 1) : undefined}
+          renameSignal={renameAsk}
+          beforeRename={beforeRename}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}
@@ -338,7 +407,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           } : undefined}
           onOrganize={organize}
           onExportFolder={exportFolder ? () => exportFolder(folder.id) : undefined}
-          onRename={rename ? ()=>rename(folder.id) : edit}
+          onRename={() => setRenameAsk(n => n + 1)}
           onEdit={edit}
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
           onExportFlow={flows ? () => setV14SendFlowSignal(n => n + 1) : undefined}
@@ -429,23 +498,39 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     </section>;
   }
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
-    <div className={styles.folderSticky}><button type="button" onClick={backToToday??(()=>open(null))}>{backToToday?'‹ 오늘':wide?'‹ 폴더':'‹ 내 폴더'}</button>
+    {/* 폴더 화면 1차: the folder tab's own back ('‹ 폴더' to the list), never '‹ 오늘'. */}
+    <div className={styles.folderSticky}><button type="button" data-folder-back="" onClick={()=>open(null)}>{wide?'‹ 폴더':'‹ 내 폴더'}</button>
       <span><FolderIcon icon={folder.icon}/> {folder.title}</span></div>
-    <header className={styles.folderHero} data-tu-folder-target={folder.id}>
-      <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={40}/>
-      {(end||run) && <ProgressRing done={summary.done} total={summary.total} color={folder.color}/>}
-      <h2><FolderTitle title={folderPath(folder,folders)} rename={renameTitle}/></h2>
-      {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
-      <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
-      {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.total}개 중 {summary.done}개 끝냄</p>}
-      {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
-      {flows&&imported&&<p><button disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'} onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
-      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>sendLink ? setFlowSheet(true) : flows.startDraft(folder.id)}>Flow로 보내기</button>
-      {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
-      <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
-      {exportFolder&&<button type="button" onClick={()=>exportFolder(folder.id)}>이 폴더 내보내기</button>}
-      <button type="button" disabled={store.readOnly} onClick={askDelete}>폴더 지우기</button></div>
+    {/* 폴더 화면 1차 (12/14): title (rename in place) · one progress line · [+ 날짜] [가져온 Flow ▾] · ⋯ for the rest. */}
+    <header className={head.head} data-tu-folder-target={folder.id} data-folder-head="">
+      <div className={head.trow}>
+        <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={28}/>
+        <h2><InlineFolderTitle store={store} folder={folder} label={folderPath(folder,folders)} start={renameAsk}/></h2>
+        <button type="button" className={head.more} aria-label="폴더 메뉴" aria-haspopup="dialog" aria-expanded={more} data-folder-more-open=""
+          onClick={()=>setMore(true)}>⋯</button>
+      </div>
+      <div className={head.prog} data-folder-progress="">
+        {summary.total>0 && <span className={head.pbar} role="progressbar" aria-label="폴더 진행" aria-valuemin={0} aria-valuemax={100}
+          aria-valuenow={Math.round(summary.done*100/summary.total)}><i style={{width:Math.round(summary.done*100/summary.total)+'%'}}/></span>}
+        <span>{folderProgressLine({total:summary.total,done:summary.done,late:summary.late,
+          base:end?{name:endName??'기준 날',day:shortDay(end),left:summary.remainingDays!==null&&!summary.finished&&!summary.ended?summary.remainingDays:null}:null})}</span>
+      </div>
+      {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={head.memo}>{folder.ext.memo}</p>}
+      <div className={head.acts}>
+        <button type="button" disabled={store.readOnly} aria-expanded={datePicker} onClick={()=>setDatePicker(!datePicker)}>+ 날짜</button>
+        {!!folder.source && <button type="button" className={head.chip} aria-haspopup="dialog" aria-expanded={flowMenu} data-folder-flow-chip=""
+          onClick={()=>setFlowMenu(true)}>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} ▾</button>}
+      </div>
     </header>
+    {more && <FolderMoreMenu title={folder.title} readOnly={store.readOnly} close={()=>setMore(false)}
+      rename={()=>afterInput(()=>setRenameAsk(n=>n+1))} settings={edit}
+      sendFlow={flows?()=>sendLink?setFlowSheet(true):flows.startDraft(folder.id):undefined}
+      exportFolder={exportFolder?()=>exportFolder(folder.id):undefined} remove={askDelete}/>}
+    {flowMenu && <ImportedFlowMenu authorDeleted={authorDeleted} readOnly={store.readOnly} anchorLabel={anchorLabel}
+      paused={!!(run?.pausedAt||folder.ext.flow_paused_at)} close={()=>setFlowMenu(false)} link={link}
+      anchor={flows&&imported?()=>flows.openRun(folder.id,'anchor'):undefined}
+      options={flows&&imported?()=>flows.openRun(folder.id):undefined}
+      copy={flows&&run?()=>flows.openRun(folder.id,'copy'):undefined}/>}
     {sendLink && flowSheet && !store.readOnly && <Suspense fallback={null}>
       <div className={v4.root}><FlowSendSheet folder={folder} store={store} today={day} tasks={tasks} repeats={store.getRepeats()}
         imports={flows.imports} series={store.getAnchorSeries?.()} close={()=>setFlowSheet(false)}
@@ -526,6 +611,9 @@ export function FoldersView(props:Props) {
   const [flowHubOpen,setFlowHubOpen]=useState<false|'examples'|'mine'|'auto'>(false),[draftTick,setDraftTick]=useState(0);
   const viewAsked=useRef(folderView);
   useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
+  // 폴더 화면 1차: the top bar's 전체 폴더 (700–959px) opens the drawer; closed whenever the folder tab is opened again.
+  const [drawerOpen,setDrawerOpen]=useState(false),drawerAsked=useRef(props.folderDrawer);
+  useEffect(()=>{if(props.folderDrawer!==drawerAsked.current){drawerAsked.current=props.folderDrawer;setDrawerOpen(true);}},[props.folderDrawer]);
   function card({item,endName,summary}:typeof active[number]) {
     const updated=localToday(new Date(item.updated_at));
     return <button type="button" key={item.id} className={styles.folderCard} aria-current={folder?.id===item.id?'true':undefined}
@@ -573,7 +661,10 @@ export function FoldersView(props:Props) {
       organize={preview?()=>{open(null);setOrganizing(true);}:undefined} openExamples={preview?()=>setFlowHubOpen('examples'):undefined} remove={async withTasks=>{
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
     }}/>}
-    {form && <FolderForm store={store} folder={form==='edit'?folder:undefined} open={open} close={()=>setForm(null)}/>}
+    {/* 폴더 화면 1차: '폴더 설정' (색 · 아이콘 · 기준 날 · 고정) replaces 폴더 고치기; the name is renamed in place. */}
+    {form==='edit' && folder && <FolderSettingsSheet key={folder.id} store={store} folder={folder} close={()=>setForm(null)}/>}
+    {form==='new' && <FolderForm store={store} open={open} close={()=>setForm(null)}/>}
+    {drawerOpen && <FolderDrawer folders={folders} selected={selected} open={open} close={()=>setDrawerOpen(false)}/>}
     {preview && flowHubOpen && <Suspense fallback={null}>
       <FlowHub store={store} today={day} flows={flows} folders={folders} tasks={tasks} initialTab={flowHubOpen} onOpenTask={openDetail}
         onOpenFolder={id=>open(id)}

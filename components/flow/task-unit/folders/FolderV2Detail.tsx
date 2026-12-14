@@ -43,7 +43,8 @@ import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
-import { FolderTitle } from './FolderForm';
+import { InlineFolderTitle } from './FolderForm';
+import fhead from './FolderHead.module.css';
 import line from '../line/TuLine.module.css';
 import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { allTaskSlots, finishFreedText, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -207,10 +208,32 @@ export function FolderMenuV14Sheet({
       >
         <SheetHead title={title} close={close} />
         <div className={s.sbody}>
+          {/* 폴더 화면 1차 (12/14): 이름 바꾸기 · 폴더 설정 · 계획 공유하기(Flow로 보내기) · 내보내기 first; the other tools under a line; 보관 · 지우기 last. */}
           <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
             <V14Icon name="edit" />
             <b>이름 바꾸기</b>
           </button>
+          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onEdit)}>
+            <V14Icon name="folder" />
+            <b>폴더 설정</b>
+            <span>색 · 아이콘 · 기준 날 · 고정</span>
+          </button>
+          {onExportFlow && (
+            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-export-flow="" onClick={act(onExportFlow)}>
+              <V14Icon name="share" />
+              <b>계획 공유하기</b>
+              <span>개인 메모·기록을 빼고 링크나 글로 보내요</span>
+            </button>
+          )}
+          {onExportFolder && (
+            <button type="button" className={s.mi} data-v14-menu-export-folder="" onClick={act(onExportFolder)}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+              </svg>
+              <b>이 폴더 내보내기</b>
+            </button>
+          )}
+          <div className={s.hr} />
           {onUndo && (
             <button type="button" className={s.mi} disabled={readOnly || undoLabel === null} data-v4-undo-last="" onClick={act(onUndo)}>
               <V14Icon name="undo" />
@@ -218,10 +241,6 @@ export function FolderMenuV14Sheet({
               {undoLabel === null && <span>변경 없음</span>}
             </button>
           )}
-          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onEdit)}>
-            <V14Icon name="folder" />
-            <b>색·고정</b>
-          </button>
           <button
             type="button"
             className={s.mi}
@@ -268,21 +287,6 @@ export function FolderMenuV14Sheet({
               <V14Icon name="folder" />
               <b>정리하기</b>
               <span>폴더 순서를 바꾸거나 다른 폴더와 합쳐요.</span>
-            </button>
-          )}
-          {onExportFolder && (
-            <button type="button" className={s.mi} data-v14-menu-export-folder="" onClick={act(onExportFolder)}>
-              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
-              </svg>
-              <b>이 폴더 내보내기</b>
-            </button>
-          )}
-          {onExportFlow && (
-            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-export-flow="" onClick={act(onExportFlow)}>
-              <V14Icon name="share" />
-              <b>계획 공유하기</b>
-              <span>개인 메모·기록을 빼고 링크나 글로 보내요</span>
             </button>
           )}
           {hasBundles && onRemoveSection && (
@@ -870,6 +874,8 @@ export function FolderV2Detail({
   onReopen,
   onOpenFolder,
   onRename,
+  renameSignal = 0,
+  beforeRename,
   initialPastOpen = false,
 }: {
   folder: TuFolder;
@@ -895,7 +901,12 @@ export function FolderV2Detail({
   onReopen?: () => void;
   /** Flow 보내기 F3: opens the folder '이 Flow로 새 폴더 만들기' just made. */
   onOpenFolder?: (id: string) => void;
+  /** 폴더 화면 1차: given (not read-only), the title renames in place. */
   onRename?: () => void;
+  /** Counts up on ⋯ → 이름 바꾸기 to start the in-place rename. */
+  renameSignal?: number;
+  /** Runs before the title turns into a field (FoldersView finishes a line being typed), then calls `edit`. */
+  beforeRename?: (edit: () => void) => void;
   /** Optional initial expanded state of '지난 일' (used by deterministic SSR tests). */
   initialPastOpen?: boolean;
 }) {
@@ -1028,6 +1039,7 @@ export function FolderV2Detail({
   const [removePickOpen, setRemovePickOpen] = useState(false);
   const [removingSectionKey, setRemovingSectionKey] = useState<string | null>(null);
   const [sendFlowOpen, setSendFlowOpen] = useState(false);
+  const [flowChipOpen, setFlowChipOpen] = useState(false);
 
   // M2 Change Toast + View Sheet + Highlight + Undo memory (kept in milestone menu until next change)
   const [lastMove, setLastMove] = useState<LastMoveUndo | null>(null);
@@ -1811,6 +1823,8 @@ export function FolderV2Detail({
   const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];
   const sent = creator && !store.readOnly ? flows?.links?.find(folder.id) : null;
   const isImported = Boolean(run || (folder.source && typeof folder.source === 'object' && !Array.isArray(folder.source) && typeof folder.source.import_id === 'string'));
+  const originalHref = canReview(cut, run?.flowId) && flows && run?.canRepeat && !run.undone && run.folderId === folder.id
+    ? publicFlowPath(flows.base, run.flowId) : null;
 
   const mainContent = (
     <div ref={wrapRef} className={s.folderWrap} data-v14-folder-detail={folder.id}>
@@ -1818,13 +1832,28 @@ export function FolderV2Detail({
       <header className={s.fhead}>
         <div className={s.fheadNm}>
           <FolderIcon icon={folder.icon ?? 'folder'} color={folder.color} size={24} />
-          <h2 className={s.fheadTitle}><FolderTitle title={folder.title} rename={store.readOnly ? undefined : onRename} /></h2>
+          <h2 className={s.fheadTitle}>{onRename && !store.readOnly
+            ? <InlineFolderTitle store={store} folder={folder} start={renameSignal} before={beforeRename} />
+            : folder.title}</h2>
         </div>
         {(isImported || lateCount > 0) && (
           <div className={s.fheadChips}>
-            {canReview(cut, run?.flowId) && flows && run?.canRepeat && !run.undone && run.folderId === folder.id
-              ? <a className={s.btn + ' ' + s.btnSm + ' ' + s.btnTx} data-flow-original=""
-                  href={publicFlowPath(flows.base, run.flowId)} target="_blank" rel="noopener noreferrer">원본 Flow 보기</a>
+            {/* 폴더 화면 1차: a folder made from a received Flow shows one '가져온 Flow ▾' (원본 Flow 보기 · 가져온 Flow 옵션). */}
+            {isImported && (originalHref || (flows && !store.readOnly))
+              ? <span className={fhead.flowWrap}>
+                  <button type="button" className={s.btn + ' ' + s.btnSm + ' ' + s.btnTx} data-folder-flow-chip="" aria-haspopup="menu"
+                    aria-expanded={flowChipOpen} onClick={() => setFlowChipOpen(o => !o)}>가져온 Flow ▾</button>
+                  {flowChipOpen && <>
+                    <span className={fhead.chipScrim} onClick={() => setFlowChipOpen(false)} />
+                    <span className={fhead.popover + ' ' + fhead.menu} role="menu" data-folder-flow-menu=""
+                      onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setFlowChipOpen(false); } }}>
+                      {originalHref && <a role="menuitem" data-flow-original="" href={originalHref} target="_blank" rel="noopener noreferrer"
+                        onClick={() => setFlowChipOpen(false)}>원본 Flow 보기</a>}
+                      {flows && !store.readOnly && <button type="button" role="menuitem" data-folder-flow-options=""
+                        onClick={() => { setFlowChipOpen(false); flows.openRun(folder.id); }}>가져온 Flow 옵션</button>}
+                    </span>
+                  </>}
+                </span>
               : isImported && <span className={s.info}>Flow에서 가져옴</span>}
             {lateCount > 0 && (
               <span className={s.info + ' ' + s.infoLate} data-v14-folder-late={lateCount}>

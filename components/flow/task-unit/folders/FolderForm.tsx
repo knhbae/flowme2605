@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { PreviewContext } from '../today/preview-context';
 import { SheetHead, useSheetClose } from '../today/SheetShell';
 import { phoneScreen } from '../phone';
@@ -14,10 +14,176 @@ import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { normalizedFolder } from '../line/FolderSheet';
 import { folderColors, folderIcons, FolderIcon } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
+import head from './FolderHead.module.css';
 
 export function FolderTitle({title,rename}:{title:string;rename?:()=>void}) {
   return rename ? <button type="button" className={styles.folderRename} data-folder-rename="" title="이름 바꾸기"
     aria-haspopup="dialog" onClick={rename}>{title}</button> : title;
+}
+
+/** What one key, composition or blur did to an in-place rename. null: keep typing. */
+export type RenameResult='saved'|'unchanged'|'cancel'|'duplicate'|null;
+type RenameKey={key:string;code?:string;isComposing?:boolean;keyCode?:number;nativeEvent?:{isComposing?:boolean;keyCode?:number};preventDefault():void};
+const cleanFolderName=(value:string)=>value.normalize('NFC').trim().replace(/\s+/g,' ');
+/**
+ * 폴더 화면 1차 (12/14): the rules of renaming a folder in place, apart from React so they can be checked as is.
+ * Enter or leaving the field saves, Esc cancels. While Korean (or any IME) is composing nothing saves: an Enter or a blur
+ * in the middle waits for compositionend and then saves the finished word. An empty or unchanged name just closes; a name
+ * another folder has stays open on Enter (the caller shows why) and closes unsaved on blur.
+ */
+export function renameControl({original,save,close,isDuplicate}:{original:string;save:(title:string)=>void;close:()=>void;isDuplicate:(title:string)=>boolean}) {
+  let composing=false,ended=false,after:'enter'|'blur'|null=null;
+  function finish(value:string,how:'enter'|'blur'):RenameResult {
+    if (ended) return null;
+    const title=cleanFolderName(value);
+    if (!title || title===original) { ended=true; close(); return 'unchanged'; }
+    if (isDuplicate(title)) { if (how==='blur') { ended=true; close(); } return 'duplicate'; }
+    ended=true; save(title); return 'saved';
+  }
+  return {
+    get ended() { return ended; },
+    get composing() { return composing; },
+    compositionStart() { composing=true; after=null; },
+    /** Call with the field's value once the final input has landed (the caller waits a tick after compositionend). */
+    compositionEnd(value:string):RenameResult {
+      composing=false;
+      const how=after; after=null;
+      return how ? finish(value,how) : null;
+    },
+    keyDown(event:RenameKey,value:string):RenameResult {
+      const enter=event.key==='Enter' || event.code==='Enter' || event.code==='NumpadEnter';
+      if (isImeComposing(event,composing)) {
+        if (enter) { event.preventDefault(); if (composing) after='enter'; }
+        return null;
+      }
+      if (enter) { event.preventDefault(); return finish(value,'enter'); }
+      if (event.key==='Escape') { event.preventDefault(); if (ended) return null; ended=true; close(); return 'cancel'; }
+      return null;
+    },
+    blur(value:string):RenameResult {
+      if (composing) { after='blur'; return null; }
+      return finish(value,'blur');
+    },
+    /** A blur that came while composing and no compositionend followed: save what the field holds now. */
+    settle(value:string):RenameResult {
+      if (!composing || after!=='blur') return null;
+      composing=false; after=null;
+      return finish(value,'blur');
+    },
+  };
+}
+
+/**
+ * 폴더 화면 1차: the folder's title; pressing it turns it into a field (rename in place). Saves through store.updateFolder
+ * (folder.set), the same path as the old rename form, so the offline queue and undo work as before. `start` counts up when
+ * ⋯ → 이름 바꾸기 is pressed. `before` runs first (the folder page finishes a line being typed), then calls back to edit.
+ */
+export function InlineFolderTitle({store,folder,label,start=0,before}:{store:TuStore;folder:TuFolder;label?:string;start?:number;
+  before?:(edit:()=>void)=>void}) {
+  const [editing,setEditing]=useState(false),[saved,setSaved]=useState(0),[note,setNote]=useState('');
+  const field=useRef<HTMLInputElement>(null), control=useRef<ReturnType<typeof renameControl>|null>(null);
+  const asked=useRef(start), settleTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const readOnly=store.readOnly;
+  function begin() {
+    if (readOnly || editing) return;
+    const go=()=>{setNote('');setEditing(true);};
+    if (before) before(go); else go();
+  }
+  useEffect(()=>{if(start!==asked.current){asked.current=start;begin();}},[start]);
+  useLayoutEffect(()=>{
+    if (!editing) return;
+    control.current=renameControl({original:folder.title,
+      isDuplicate:title=>store.getFolders().some(item=>!item.deleted_at && item.id!==folder.id && normalizedFolder(item.title)===normalizedFolder(title)),
+      close:()=>setEditing(false),
+      save:title=>{
+        setEditing(false);
+        store.updateFolder(folder.id,{title}).then(()=>setSaved(n=>n+1),()=>setNote('이름을 저장하지 못했어요. 다시 눌러 바꿔 주세요.'));
+      }});
+    field.current?.focus({preventScroll:true});
+    field.current?.select();
+  },[editing]);
+  useEffect(()=>{
+    if (!saved) return;
+    const timer=setTimeout(()=>setSaved(0),1900);
+    return ()=>clearTimeout(timer);
+  },[saved]);
+  useEffect(()=>()=>{if(settleTimer.current)clearTimeout(settleTimer.current);},[]);
+  const shown=label??folder.title;
+  const result=(r:RenameResult)=>{if(r==='duplicate')setNote('같은 이름의 폴더가 있어요');else if(r)setNote('');};
+  if (!editing) return <span className={head.titleWrap}>
+    {readOnly?<span className={head.title}>{shown}</span>:
+      <button type="button" className={styles.folderRename+' '+head.title} data-folder-rename="" title="눌러서 이름 바꾸기" onClick={begin}>{shown}</button>}
+    {saved>0 && <span className={head.tick} role="status" data-folder-rename-saved="">✓ 저장됨</span>}
+    {note && <span className={head.note} role="alert">{note}</span>}
+  </span>;
+  return <span className={head.titleWrap}>
+    <input ref={field} className={head.titleInput} data-folder-rename-input="" aria-label="폴더 이름" maxLength={100} defaultValue={folder.title}
+      enterKeyHint="done" autoComplete="off"
+      onCompositionStart={()=>control.current?.compositionStart()}
+      onCompositionEnd={e=>{
+        const input=e.currentTarget;
+        // The final input can follow compositionend; read the field once it has landed.
+        setTimeout(()=>{result(control.current?.compositionEnd(input.value)??null);},0);
+      }}
+      onKeyDown={e=>result(control.current?.keyDown(e,e.currentTarget.value)??null)}
+      onBlur={e=>{
+        const input=e.currentTarget,c=control.current;
+        result(c?.blur(input.value)??null);
+        // A browser that never sends compositionend after the blur: save the finished field a moment later.
+        if (c?.composing) settleTimer.current=setTimeout(()=>result(c.settle(input.value)),400);
+      }}/>
+    {note && <span className={head.note} role="alert">{note}</span>}
+  </span>;
+}
+
+/**
+ * 폴더 화면 1차: 폴더 설정 (색 · 아이콘 · 기준 날 · 고정) with no name field (the name is renamed in place). 저장 at the
+ * bottom right saves only what changed in one folder.set; 닫기, Esc or the scrim leave it unsaved.
+ */
+export function FolderSettingsSheet({store,folder,close}:{store:TuStore;folder:TuFolder;close:()=>void}) {
+  const original=useRef(folder).current;
+  const [color,setColor]=useState(folder.color??'indigo'), [icon,setIcon]=useState(folder.icon??'folder');
+  const [end,setEnd]=useState(folder.end_date??''), [pinned,setPinned]=useState(folder.pinned??false);
+  const [failed,setFailed]=useState(false), [saving,setSaving]=useState(false);
+  const preview=useContext(PreviewContext),box=useRef<HTMLFormElement>(null);
+  useSheetClose(close,box);
+  const patch=folderSettingsPatch(original,{color,icon,end,pinned});
+  async function save(event:FormEvent) {
+    event.preventDefault();
+    if (saving || store.readOnly) return;
+    if (!Object.keys(patch).length) { close(); return; }
+    setSaving(true); setFailed(false);
+    try { await store.updateFolder(original.id,patch); close(); } catch { setFailed(true); setSaving(false); }
+  }
+  return <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={close}>
+    <form ref={box} className={styles.sheet+' '+head.settings} data-v4-sheet={preview?'box':undefined} data-folder-settings="" role="dialog" aria-modal="true"
+      aria-label="폴더 설정" onClick={e=>e.stopPropagation()} onSubmit={save}>
+      {preview?<SheetHead title="폴더 설정" close={close}/>:<h2>폴더 설정</h2>}
+      <p className={head.settingsSub}>{folder.title}</p>
+      <fieldset className={styles.swatches}><legend>색</legend>{Object.entries(folderColors).map(([key,[label,tint]])=>
+        <button key={key} type="button" aria-label={label} aria-pressed={color===key} onClick={()=>setColor(key)}><i style={{backgroundColor:tint}}/></button>)}</fieldset>
+      <fieldset className={styles.swatches}><legend>아이콘</legend>{folderIcons.map(({key,name})=>
+        <button type="button" key={key} aria-label={name} aria-pressed={icon===key} onClick={()=>setIcon(key)}><FolderIcon icon={key} color={color}/></button>)}</fieldset>
+      <div className={styles.field}><label htmlFor={'folder-base-'+folder.id}>기준 날</label>
+        <span className={head.dateRow}><input id={'folder-base-'+folder.id} type="date" value={end} data-folder-settings-base="" onChange={e=>setEnd(e.target.value)}/>
+          {end && <button type="button" className={head.linkBtn} onClick={()=>setEnd('')}>비우기</button>}</span>
+        <small className={head.hint}>남은 날(D-)을 이 날로 세요</small></div>
+      <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 목록 맨 위에 고정</span></label>
+      {failed && <p role="alert">폴더 설정을 저장하지 못했어요. 다시 눌러 주세요.</p>}
+      <div className={head.foot}>
+        <button type="button" className={head.ghost} onClick={close}>닫기</button>
+        <button type="submit" className={head.primary} data-folder-settings-save="" disabled={saving || store.readOnly}>저장</button>
+      </div>
+    </form></div>;
+}
+/** Only the properties 폴더 설정 changed (the form shows defaults for empty values), so undo and merges stay narrow. */
+export function folderSettingsPatch(original:Pick<TuFolder,'color'|'icon'|'end_date'|'pinned'>,next:{color:string;icon:string;end:string;pinned:boolean}):TuFolderPatch {
+  const patch:TuFolderPatch={};
+  if (next.color!==(original.color??'indigo')) patch.color=next.color;
+  if (next.icon!==(original.icon??'folder')) patch.icon=next.icon;
+  if (next.end!==(original.end_date??'')) patch.end_date=next.end||null;
+  if (next.pinned!==!!original.pinned) patch.pinned=next.pinned;
+  return patch;
 }
 
 export function FolderForm({store,folder,rename=false,open,close}:{store:TuStore;folder?:TuFolder;rename?:boolean;open:(id:string)=>void;close:()=>void}) {
@@ -105,7 +271,7 @@ export function FolderForm({store,folder,rename=false,open,close}:{store:TuStore
       <button key={key} type="button" aria-label={label} aria-pressed={color===key} onClick={()=>setColor(key)}><i style={{backgroundColor:tint}}/></button>)}</fieldset>
     <fieldset className={styles.swatches}><legend>아이콘</legend>{folderIcons.map(({key,name})=>
       <button type="button" key={key} aria-label={name} aria-pressed={icon===key} onClick={()=>setIcon(key)}><FolderIcon icon={key} color={color}/></button>)}</fieldset>
-    {folder?<label className={styles.field}>{folder.source?'기준일':'끝나는 날'}<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+    {folder?<label className={styles.field}>기준 날<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
       :<div data-folder-form-base="">
         <label className={styles.field}>중요한 날이 있나요? (없어도 돼요)<input type="date" value={baseDate} aria-label="중요한 날" data-folder-form-base-date=""
           onChange={e=>setBaseDate(e.target.value)}/></label>

@@ -221,3 +221,9 @@
 .eventBandItem:disabled { cursor: default; }
 .eventBandItem:focus-visible { outline: 2px solid #5b34a3; outline-offset: 2px; }
 .eventBandTail { opacity: 0.75; font-size: 0.8125rem; }
+/* 폴더 화면 1차 (12/14): from 700 to 959px the folder tab is one column, the list or the opened folder (전체 폴더 is a
+   drawer from the top bar); two columns from 960px. */
+@media(min-width:700px) and (max-width:959px){
+  .foldersLayout[data-detail=true],.workspace[data-v4-layout] .foldersLayout[data-detail=true] {display:block;overflow:hidden;}
+  .foldersLayout[data-detail=true]>.folderList,.workspace[data-v4-layout] .foldersLayout[data-detail=true]>.folderList {display:none;}
+}

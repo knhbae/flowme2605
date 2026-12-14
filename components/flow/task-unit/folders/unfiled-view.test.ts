@@ -277,7 +277,7 @@ test('작업 화면 연결: 오늘 머리 이름 → 폴더 화면 / 폴더 없�
   assert.ok(restore.includes('restoreTop.current=null;\n    if(view.current){markJump(view.current);view.current.scrollTop=top;}'), 'the list comes back where it was');
   assert.ok(restore.includes('},[tab,phoneHeadHost]);'));
   // Header: '‹ 오늘' from 오늘, '‹ 폴더' from the list; the '폴더 없음' page has 고르기 (phone/tablet) while it lists an open task.
-  assert.ok(top.includes("{folderBack!==null?'‹ 오늘':'‹ 폴더'}"));
+  assert.ok(top.includes("{folderBack!==null && !wide?'‹ 오늘':'‹ 폴더'}")); // 폴더 화면 1차: tablet/PC always '‹ 폴더'
   assert.ok(top.includes('data-v4-unfiled-select="" onClick={actions.beginSelect}>고르기</button>'));
   assert.ok(top.includes("tab==='folders'&&unfiled?'폴더 없음'"), "자세히's back reads 폴더 없음");
   // FoldersView: the page and the row.

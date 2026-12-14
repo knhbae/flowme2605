@@ -102,7 +102,7 @@ test('기록하기 창: 여기까지 하고 끝내기 (chosen step, after the wi
 test('바로 바꿀 말', () => {
   assert.match(src('components/flow/task-unit/today/D4Parts.tsx'), /<D4Sheet title="보기·되돌리기"/);
   const folder = src('components/flow/task-unit/folders/FolderV2Detail.tsx');
-  assert.ok(folder.includes('<b>이름 바꾸기</b>') && folder.includes('<b>색·고정</b>') && !folder.includes('이름·색·고정'));
+  assert.ok(folder.includes('<b>이름 바꾸기</b>') && folder.includes('<b>폴더 설정</b>') && !folder.includes('이름·색·고정'));
   assert.ok(folder.includes('<b>계획 공유하기</b>') && !folder.includes('<b>Flow로 내기</b>')); // 12/10 결정: 폴더 ⋯ 이름은 '계획 공유하기'
   assert.ok(folder.includes('<span>할 일을 남길지 같이 지울지 골라요</span>'));
   assert.match(src('components/flow/task-unit/line/WhenSheet.tsx'), /sub \? '위 할 일 날짜 따르기'/);

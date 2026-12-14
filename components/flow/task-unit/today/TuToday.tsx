@@ -52,6 +52,7 @@ import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
 import { markDonePop } from './done-count';
 import v4 from './TuTodayV4.module.css';
+import folderHead from '../folders/FolderHead.module.css';
 import { I3_WEEK_PICK, V14_UI } from '../v14-flag';
 import { FlowHints, todayBaseHints } from './FlowHints';
 import { SHARE_TARGET_ON } from '../../../../lib/flow/integrated-poc/share-target/switch';
@@ -251,6 +252,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[preview,desktop,tab,folderId]);
   // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
   const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0),[folderView,setFolderView]=useState(0);
+  // 폴더 화면 1차: counts up on the top bar's 전체 폴더 (700–959px); FoldersView opens its drawer.
+  const [folderDrawer,setFolderDrawer]=useState(0);
   useEffect(()=>{
     // today-v4: a tablet held sideways stays at two columns; the PC layout starts at 1280px.
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia(preview?'(min-width: 1280px)':'(min-width: 1100px)');
@@ -728,7 +731,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const dragToGrid=preview && !wide && tab==='today' && !past && !panel && !ttOn && !!actions.lifted;
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
-      {wide && <FolderRail folders={folders} tasks={allTasks} repeats={allRepeats} day={today} selected={tab==='folders'?folderId:null}
+      {/* 폴더 화면 1차 (12/14): the rail's folder names only on PC; a tablet's narrow rail cut them to 'QA1214…'. */}
+      {desktop && <FolderRail folders={folders} tasks={allTasks} repeats={allRepeats} day={today} selected={tab==='folders'?folderId:null}
         rename={rename} open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}/>}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
@@ -754,8 +758,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {/* D (11/23, review): 오늘 · + 할 일 · 보기 (the date is in the day header once); 밀린 일 and the old screen's lines are quiet links. */}
         <div className={v4.r1}>
           {/* 오늘 폴더 머리 v2: '‹ 오늘' on a page a today head's name opened (back where the list was), else '‹ 폴더'. */}
-          {tab==='folders' && (folderId||unfiled)?<button type="button" className={v4.back} data-v4-folder-back={folderBack!==null?'today':'list'}
-            onClick={folderBack!==null?backToToday:()=>openFolder(null)}>{folderBack!==null?'‹ 오늘':'‹ 폴더'}</button>:
+          {/* 폴더 화면 1차: on a tablet or PC the folder tab's back is always '‹ 폴더' (the list); a phone keeps '‹ 오늘'. */}
+          {tab==='folders' && (folderId||unfiled)?<button type="button" className={v4.back} data-v4-folder-back={folderBack!==null && !wide?'today':'list'}
+            onClick={folderBack!==null && !wide?backToToday:()=>openFolder(null)}>{folderBack!==null && !wide?'‹ 오늘':'‹ 폴더'}</button>:
           tab==='folders' && noDate?<><button type="button" className={v4.back} data-v4-nodate-back="" onClick={closeNoDate}>‹ 폴더</button><span className={v4.title+' '+d4.title+' '+v4.noDateTitle} data-v4-nodate-title="">날짜 없는 일</span></>:
           /* 머리 3단계 v2 (12/5, 장면 ③): '오늘 · 12월 5일 (토)' — the list below has no '오늘' head of its own; r1: this line also
              takes a block dragged out of the time panel (to today, no time), lit as the day head was. */
@@ -770,6 +775,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
             {/* 오늘 폴더 머리 v2 (시안 ③): the '폴더 없음' page's 고르기 (phone, tablet) → the 고르기 bar's '폴더' moves them. */}
             {unfiledOpen && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-unfiled-select="" onClick={actions.beginSelect}>고르기</button>}
+            {tab==='folders' && wide && !desktop && <button type="button" className={folderHead.treeBtn} aria-haspopup="dialog" data-folder-drawer-open=""
+              onClick={()=>setFolderDrawer(n=>n+1)}>전체 폴더</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
             {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). 메뉴 2차 (G17): it is the list's ⋯, 되돌리기 its first row. */}
@@ -785,11 +792,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
           <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}개</small></button>)}
+        {tab==='folders' && wide && !desktop && <button type="button" className={folderHead.treeBtn} aria-haspopup="dialog" data-folder-drawer-open=""
+          onClick={()=>setFolderDrawer(n=>n+1)}>전체 폴더</button>}
         <button type="button" aria-label="되돌리기" disabled={store.readOnly || !store.peekUndo?.()} onClick={()=>void store.undo()}>↶</button>
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} inlineSheet={false}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
-      {migrationEntry?.(settings,preview?setMigLink:undefined)}
+      {/* 폴더 화면 1차: the '확인할 것 N개' band stays off a folder's page (kept mounted: 설정 links come from it). */}
+      <div style={{display:tab==='folders' && folderId && !settings?'none':'contents'}} data-tu-migration-slot="">{migrationEntry?.(settings,preview?setMigLink:undefined)}</div>
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tab==='folders'&&unfiled?'폴더 없음':tabs[tab]} subAsk={subAsk}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
@@ -852,7 +862,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
+      {tab==='folders' && <FoldersView folderDrawer={folderDrawer} newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         backToToday={wide && folderBack!==null?backToToday:undefined}
         unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide,rename}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openInFolders} render={render}/>}
     </div>

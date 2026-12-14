@@ -612,7 +612,9 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
     ),
   );
   assert.ok(detailHtml.includes('‹ 내 폴더'));
-  assert.ok(detailHtml.includes('Flow로 보내기') && !detailHtml.includes('Flow로 내기'), '메뉴 3차: 바로 바꿀 말');
+  // 폴더 화면 1차 (12/14): Flow로 보내기 moved from the head into the folder's ⋯ (FolderMoreMenu); the old word stays gone.
+  assert.ok(detailHtml.includes('data-folder-more-open=""') && !detailHtml.includes('Flow로 내기'), '메뉴 3차: 바로 바꿀 말');
+  assert.ok(fs.readFileSync(path.join(__dirname, 'FoldersView.tsx'), 'utf8').includes('onClick={act(sendFlow)}>Flow로 보내기</button>'));
   assert.ok(!detailHtml.includes('data-journey-flow-make=""'));
   assert.ok(!detailHtml.includes('data-journey-open='));
 });
