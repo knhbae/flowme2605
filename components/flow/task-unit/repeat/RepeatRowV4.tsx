@@ -69,6 +69,7 @@ export type RepeatRowV4Props = RepeatScopeOptions & {
   /** Today inline mode (11/26): show a small ↻ mark instead of the full "반복" badge. */
   folderTag?: React.ReactNode;
   compactMark?: boolean;
+  todayList?: boolean;
   /** Optional test hooks for static rendering verification. */
   initialModal?: ModalKind | null;
   initialEditing?: boolean;
@@ -83,7 +84,7 @@ function boardDateValue(day: string, today: string): string {
 }
 
 export function RepeatRowV4({
-  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, compactMark = false, folderTag,
+  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, todayList = false, folderTag,
   initialModal = null, initialEditing = false, repeatScope, initialScope = 'one', scopeTransport, onScopeSplit,
 }: RepeatRowV4Props) {
   const scopeFeatureOn = isRepeatScopeEnabled(useFirstCut(), repeatScope);
@@ -608,6 +609,12 @@ export function RepeatRowV4({
   const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
   const doneNote = view.status === 'done' ? resolvedDoneNoteLine(store, 'repeat', liveRepeat.id, day, occurrence?.ext) : null;
   const donePending = view.status === 'done' ? pendingDonePhaseForRow(store, 'repeat', liveRepeat.id, day, true) : null;
+  const folder = folderTag && <span data-v4-folder-tag="">{folderTag}</span>;
+  const badges = <>
+    {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
+    {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
+    {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
+  </>;
 
   return (
     <div
@@ -624,11 +631,11 @@ export function RepeatRowV4({
         }
       }}
     >
-      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '')}>
+      <div className={s.row + (todayList ? ' ' + v4css.main5 : '') + (editingLine ? ' ' + s.rowEditing : '')}>
         {goalRow
           ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled} /></Suspense>
           : mark}
-        <div className={s.titleCol} data-v4-title-col="">
+        <div className={todayList ? v4css.titleCol : s.titleCol} data-v4-title-col="">
           <textarea
             ref={titleRef}
             rows={1}
@@ -720,7 +727,14 @@ export function RepeatRowV4({
               void runExclusive(() => commitTitleText(value, occBase, repBase));
             }}
           />
-          {folderTag && <span data-v4-folder-tag="">{folderTag}</span>}
+          {todayList ? (
+            <div className={v4css.repeatMeta} data-v4-repeat-mark="">
+              <RowWhen view={null} icons={repeatIcons} />
+              {folder}
+              {goalRecordView && <RecordMeta view={goalRecordView} />}
+              {badges}
+            </div>
+          ) : folder}
           {donePending && (
             <div className={v4css.donePending} data-tu-done-pending={donePending}>
               <i className={v4css.donePendingDot} aria-hidden="true" />
@@ -728,19 +742,16 @@ export function RepeatRowV4({
             </div>
           )}
         </div>
-        {/* 핵심 줄 A (12/9): 반복 (and 알림) as grey line icons left of the [언제] pill; the pill holds the time only and opens
-            시간 (this round). 이번만 is the pill's amber face, not a chip; the status words stay before it. */}
-        <span className={s.badges} data-v4-repeat-mark="" data-v4-once-tag={diff.hasAny ? '' : undefined}>
-          {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
-          {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
-          {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
+        {/* Today keeps only the time pill here. Other surfaces keep the icons and status beside it. */}
+        <span className={s.badges} data-v4-repeat-mark={todayList ? undefined : ''} data-v4-once-tag={diff.hasAny ? '' : undefined}>
+          {!todayList && badges}
           <RowWhen
             view={view.time
               ? { label: view.time.slice(0, 5), tone: diff.hasAny ? 'once' : 'plain', aria: (diff.hasAny ? ONCE_TAG + ' ' : '') + '시간 ' + view.time.slice(0, 5) }
               // A round is on its day already (Codex FIX 5): no time shows nothing, unless the time was taken away this once —
               // then the amber face says '시간 없음' ('달력 +' is only for a row with no date, 2차 FIX 3).
               : view.unit === 'day' && view.status === 'open' && diff.hasAny ? { label: '시간 없음', tone: 'once', aria: ONCE_TAG + ' 시간 없음' } : null}
-            icons={repeatIcons}
+            icons={todayList ? [] : repeatIcons}
             disabled={disabled}
             // Codex FIX 1: the first tap opens the 언제 창 for this round (its scope said at the top).
             onOpen={view.unit === 'day' ? () => {
@@ -775,7 +786,7 @@ export function RepeatRowV4({
       ) : (
         intervalSub && <p className={s.intervalSub} data-v4-repeat-sub="">{intervalSub.full}</p>
       )}
-      {goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
+      {!todayList && goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
       {doneNote && <p className={s.recordMeta} data-v4-done-note={'rep|' + liveRepeat.id + '|' + day}>{doneNote}</p>}
 
       {Boolean(liveRepeat.checklist.length) && (

@@ -286,6 +286,19 @@ function renderTodayBlock(opts: {
   return renderToStaticMarkup(el);
 }
 
+test('오늘 반복 줄은 제목 아래에 반복 표시·폴더·횟수를 한 번씩 두고 시각과 메뉴를 분리한다', async () => {
+  await warmV4Parts();
+  const folder = mkFolder('health', '건강');
+  const count = mkRepeat('stretch', '스트레칭', { folder_id: folder.id, goal: { target: 3, unit: '회' } });
+  const timed = mkRepeat('walk', '산책', { time: '09:00' });
+  const html = renderTodayBlock({ tasks: [], folders: [folder], repeats: [count, timed] });
+  const row = (id: string) => html.split('data-tu-repeat="' + id + '"')[1].split('data-tu-repeat-menu=')[0];
+  assert.match(row(count.id), /스트레칭<\/textarea>.*data-v4-repeat-mark=.*aria-label="반복".*data-v4-folder-tag=.*건강<\/button>.*data-v4-record-meta="">0\/3회</);
+  assert.equal(html.split('0/3회<').length - 1, 1);
+  assert.doesNotMatch(row(timed.id), /data-v4-folder-tag/);
+  assert.match(row(timed.id), /산책<\/textarea>.*data-v4-repeat-mark=.*aria-label="반복".*<\/div><\/div>.*data-tone="plain".*>09:00<\/button>/);
+});
+
 test('1. 오늘 반복이 자기 폴더 아래 인라인(↻)으로 표시되고, 시간순 → 시간 없는 일반 → 시간 없는 반복 순으로 정렬된다', async () => {
   await warmV4Parts();
   const work = mkFolder('f-work', '업무', 'a');

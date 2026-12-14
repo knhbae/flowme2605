@@ -245,7 +245,7 @@ export function TodayInlineBlock({
               occurrence={item.entry.occurrence}
               projected={item.entry}
               folderTag={tag}
-              compactMark
+              todayList
             />
           ),
         });

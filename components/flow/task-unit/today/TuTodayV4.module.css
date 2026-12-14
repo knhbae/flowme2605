@@ -392,10 +392,11 @@
 .root .bb > button { min-height: 44px; padding: 4px 6px; border-radius: 12px; background: var(--v4-field); font-size: 13px; font-weight: 700; color: var(--v4-ink); white-space: normal; word-break: keep-all; }
 .root .bb > button:disabled { opacity: .45; }
 
-/* ---------- v11/polish-b · row layout (time above title, left ring entry, single-line meta) ---------- */
-/* Row: 44px circle/ring · full-width [optional muted time above title] · quiet status · 44px ···. */
+/* Today tasks and repeats share the circle, wrapping title, time and menu columns. */
 .root .main5, .section :global([data-tu-line]) > div.main5:first-child, .dueg :global([data-tu-line]) > div.main5:first-child {
-  grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
+.section[data-v4-drop-day] :global([data-v4-repeat-row]) { padding-inline: 0; }
+.section[data-v4-drop-day] :global([data-v4-unfiled-group] [data-tu-place]) > div { padding-inline-start: 0; }
 .titleCol { display: flex; flex-direction: column; min-width: 0; }
 .titleColTimed { padding-top: 8px; }
 .timeAbove { display: flex; align-items: center; min-height: 1rem; font-size: .75rem; line-height: 1rem; color: var(--v4-ink2); margin-bottom: 1px; }
@@ -403,13 +404,13 @@
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
-/* Preserve the textarea and its composition events. Older engines let the tag wrap under a full-width title. */
-.root :global([data-tu-scroll="days"] [data-v4-title-col]:has(> [data-v4-folder-tag])) {
+/* Only later days let the folder sit beside a short title. Today keeps the full title column. */
+.root :global([data-tu-scroll="days"] [data-v4-title-col]:not([data-v4-drop-day] *):has(> [data-v4-folder-tag])) {
   display: flex; flex-flow: row wrap; align-items: center; column-gap: 7px;
 }
 .root :global([data-tu-scroll="days"] [data-v4-title-col]) :is(.timeAbove, .donePending) { flex-basis: 100%; }
 @supports (field-sizing: content) {
-  .root .section :global([data-v4-title-col]:has(> [data-v4-folder-tag]) textarea) {
+  .root .section:not([data-v4-drop-day]) :global([data-v4-title-col]:has(> [data-v4-folder-tag]) textarea) {
     width: auto; min-width: 1ch; max-width: 100%;
   }
 }
@@ -420,6 +421,15 @@
 .root :global([data-tu-scroll="days"] [data-v4-folder-tag] button) {
   display: block; max-width: 100%; min-height: 44px; text-align: start; color: inherit; font: inherit; overflow-wrap: anywhere;
 }
+.section[data-v4-drop-day] .titleCol > textarea:has(+ :global([data-v4-folder-tag]), + .repeatMeta) {
+  padding-block-end: 4px; min-height: calc(1.375rem + 16px);
+}
+.repeatMeta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 1.375rem;
+  font-size: .8125rem; line-height: 1.35; color: var(--v4-ink2);
+}
+.repeatMeta :global([data-v4-folder-tag]) { min-width: 0; }
+.root .repeatMeta :global([data-v4-record-meta]) { white-space: normal; overflow-wrap: anywhere; }
 /* Keep the original folder drop target at the group's start. During a + drag it floats over
    the row's trailing controls, so showing the targets never moves a day or parent under the pointer. */
 .root:not(:has([data-plus-dragging])) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
@@ -1090,6 +1100,7 @@
    Because + is 56px tall (> one 46px row), a 15-row list on 390px puts both the 14th and 15th rows
    beside +. A nested list follows its parent as a sibling: count it in the last-child check, and
    skip its descendants if any enclosing list has another row or list after it. */
+@supports (animation-timeline: view()) {
 .root :global([data-v4-layout="phone"] [data-tu-scroll="days"] [data-v4-drop-day]
   > section:nth-last-child(1 of section:has([data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled))
   :is([data-tu-line], [data-v4-repeat-row]):nth-last-child(-n+2 of :has([data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled)):not([data-tu-place]:has(~ * :is([data-tu-handle], [data-tu-repeat-menu]):enabled) *)
@@ -1099,6 +1110,17 @@
   :is([data-tu-line], [data-v4-repeat-row]):nth-last-child(1 of :has([data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled)):not([data-tu-place]:has(~ * :is([data-tu-handle], [data-tu-repeat-menu]):enabled) *)
   > div:first-child) {
   margin-inline-end: 80px;
+  /* Release the inset as soon as the first line clears the +, even if the title wraps.
+     Both keyframes are identical so the menu never slides between columns. */
+  animation: fullRow auto linear forwards;
+  animation-timeline: view(block 0px calc(var(--v4-fab-clearance, 78px) + max(46px, 1.375rem + 24px)));
+  animation-range: entry 0px entry 1px;
+}
+@keyframes fullRow { from, to { margin-inline-end: 0; } }
+}
+/* Without a view timeline, keep the scrollport above the + instead of indenting unrelated rows. */
+@supports not (animation-timeline: view()) {
+  .root:has(.fab5) .dhead5 ~ :global([data-tu-scroll="days"]:not([hidden])) { margin-block-end: var(--v4-fab-clearance); }
 }
 
 /* Scroll behind the +. Only the end of the list needs clearance above it.
