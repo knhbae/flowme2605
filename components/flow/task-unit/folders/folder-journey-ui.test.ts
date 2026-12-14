@@ -354,8 +354,8 @@ test('날짜별 목록: "‹ 요약 보기"가 스크롤 영역([data-tu-pane]) 
   assert.match(css, /@media \(min-width: 700px\)[\s\S]*fpageFull[\s\S]*fpageScroll/);
 });
 
-test('날짜별 목록: 편집 중 "‹ 요약 보기" 클릭 시 먼저 완료 버튼/blur로 편집을 끝낸 뒤 요약으로 돌아간다', () => {
-  // 1. LineBoard mounted: clicks "완료" first, which blurs the line field; does not double-blur.
+test('날짜별 목록: 편집 중 "‹ 요약 보기" 클릭 시 먼저 닫기 버튼/blur로 편집을 끝낸 뒤 요약으로 돌아간다', () => {
+  // 1. LineBoard mounted: clicks "닫기" (data-board-key done) first, which blurs the line field; does not double-blur.
   const log1: string[] = [];
   let active1: Element | null = {
     closest: (sel: string) => (sel === '[data-tu-line]' ? ({} as Element) : null),

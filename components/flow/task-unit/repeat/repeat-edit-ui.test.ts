@@ -148,7 +148,7 @@ test('RepeatRowV4: 인라인 제목·메모 편집, 이번만 태그 표시/숨�
     initialEditing: true,
   }));
   assert.ok(editingHtml.includes('data-tu-line-board=""'));
-  for (const label of ['날짜', '오늘', '시간', '19:00', '메모', '반복', '자세히', '완료']) {
+  for (const label of ['날짜', '오늘', '시간', '19:00', '메모', '반복', '자세히', '닫기']) {
     assert.ok(editingHtml.includes(label), 'editing board includes ' + label);
   }
 });

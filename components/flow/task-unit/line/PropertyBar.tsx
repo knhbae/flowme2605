@@ -16,7 +16,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
   /** Absent: no 마감 on this line (an 일정 or a 기준 날, event-read dueAllowed) — no 마감일 button or sheet. */
   onDue?:(day:string|null)=>void;initialSheet?:PropertySheet|null; onRepeat:(button:HTMLButtonElement)=>void;
   onFolder: (id: string | null) => void; createFolder: (title: string) => void; close: () => void;
-  /** today-v4: 완료 ends writing (the keyboard closes). */
+  /** today-v4: 닫기 ends writing (the keyboard closes); '완료' is only for finishing a task (12/14). */
   done?: () => void;
 }) {
   const [sheet, setSheet] = useState<PropertySheet|null>(initialSheet==='due'&&!onDue?null:initialSheet??null);
@@ -96,7 +96,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       onDay({do_unit: 'day', do_date: day, do_time: when.do_unit === 'day' ? when.do_time : null}); };
     return <div ref={bar} className={styles.bar + ' ' + v4.dbar} aria-label="줄 속성" role="group" data-tu-date-chips=""
       onPointerDown={keepFocus} onMouseDown={keepFocus}>
-      {/* The chips scroll sideways inside the bar at large text; 완료 stays pinned at the right. */}
+      {/* The chips scroll sideways inside the bar at large text; 닫기 stays pinned at the right. */}
       <div className={v4.dscroll}>
         {/* calendar-v1 K3: in the calendar the picked day is the one chip; it opens the date sheet. */}
         {calendarDay ? <button type="button" aria-pressed aria-expanded={sheet === 'day'} data-v12-day-chip="" onClick={() => setSheet(sheet === 'day' ? null : 'day')}>
@@ -109,7 +109,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
         <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button></>}
       </div>
       <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
-      <button type="button" className={v4.dok} onClick={done ?? close}>완료</button>
+      <button type="button" className={v4.dok} onClick={done ?? close}>닫기</button>
       {extra && <div className={v4.dextra}>
         <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
         {onDue && <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>}

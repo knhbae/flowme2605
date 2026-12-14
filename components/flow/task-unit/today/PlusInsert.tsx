@@ -104,7 +104,7 @@ function EntryLine({entry, store, close}: {entry: Entry; store: TuStore; close: 
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!saving.current) close(); }
         }}/>
       <button type="button" onClick={() => { if (!saving.current) close(); }}>취소</button>
-      <button type="button" onClick={() => void save()}>완료</button>
+      <button type="button" onClick={() => void save()}>추가</button>
     </div>
     {error && <span role="alert">{error}</span>}
   </div>;

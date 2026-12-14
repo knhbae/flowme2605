@@ -1,6 +1,6 @@
 'use client';
 // 줄 쓰기 v2.1 (11/24): the board right above the keyboard. It holds what this line can do now; a panel (폴더 · 날짜 ·
-// 반복) replaces it in the same place, with "← 이름" to go back. 완료 is always the last cell. Three choices or fewer
+// 반복) replaces it in the same place, with "← 이름" to go back. 닫기 (data-board-key "done") is always the last cell; '완료' only ever means finishing a task (12/14). Three choices or fewer
 // make one row; more make two rows (three columns, four when there are seven cells, so never a third row). A shared
 // part: today's write line uses it, and 계획 만들기's. Tapping it never takes focus from the line (keyboard and Korean
 // composition stay).
@@ -45,7 +45,7 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
   const bar = useRef<HTMLDivElement>(null);
   /** The board is being used from the keyboard: after a pick changes the cells, focus stays on the board. */
   const byKeys = useRef(false);
-  // 총괄 11/25: one row of buttons, here too (it scrolls sideways; 완료 stays at the right).
+  // 총괄 11/25: one row of buttons, here too (it scrolls sideways; 닫기 stays at the right).
   const rows = 1, columns = items.length + 1;
   useEffect(() => {
     const el = bar.current, pane = el?.closest<HTMLElement>('[data-tu-pane]');
@@ -120,7 +120,7 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
     {sheet && <div className={styles.sheet} data-board-sheet="">{sheet}</div>}
     {chips !== undefined && chips !== null && <div className={styles.chips} data-board-chips="">{chips}</div>}
     <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} data-board-row="">
-      {/* ux-eval 12/9 (real phone): the cells scroll in their own strip that ends where 완료 begins, so 완료 never sits on a cell. */}
+      {/* ux-eval 12/9 (real phone): the cells scroll in their own strip that ends where 닫기 begins, so 닫기 never sits on a cell. */}
       <div className={styles.cells} data-board-cells="">
       {items.map(item => <button key={item.key} type="button" data-board-key={item.key} aria-label={item.ariaLabel} disabled={item.disabled}
         className={styles.cell + (item.back ? ' ' + styles.back : '')} aria-pressed={item.pressed} aria-expanded={item.expanded}
@@ -129,7 +129,7 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
         <span className={styles.name}>{item.label}</span>{item.value ? <small className={styles.value}>{item.value}</small> : null}
         {inline && item.hint ? <kbd className={styles.key}>{item.hint}</kbd> : null}</button>)}
       </div>
-      <button type="button" data-board-key="done" className={styles.cell + ' ' + styles.done} onClick={done}><span className={styles.name}>완료</span>
+      <button type="button" data-board-key="done" className={styles.cell + ' ' + styles.done} onClick={done}><span className={styles.name}>닫기</span>
         {inline && doneHint ? <kbd className={styles.key}>{doneHint}</kbd> : null}</button>
     </div>
   </div>;

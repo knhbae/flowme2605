@@ -1,7 +1,7 @@
 'use client';
 // 다음 묶음 C② · D② · D③ · D④ · F② (next-batch-v2.1, record-one-place-v1 ④): one record window per task. Head (title, status,
 // 완료) → the 하위 line → 오늘 어디까지 (step chips, the number, today's line) → 기록 (tap a line to fix it) → 메모 → buttons.
-// A 하위 할 일 has no window: its records stay under its own id and show here with its name. No save button: 완료, Esc, the
+// A 하위 할 일 has no window: its records stay under its own id and show here with its name. No save button: 닫기, Esc, the
 // scrim or a swipe writes only what changed, and one notice takes all of it back (store.undoGroup). A finished task, or a
 // finished 하위, opens on its done day's line (F②: '끝낸 날 한 줄', the line stays on that day).
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
@@ -131,7 +131,7 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
     if (!targets.length) return;
     snack({ text: windowNotice(store, kinds), undoGroup: [...targets], track: windowTrack(rootId, kinds) });
   };
-  /** 완료, Esc, the scrim, a swipe, or a button that leaves: save what changed, close, then the one notice. */
+  /** 닫기, Esc, the scrim, a swipe, or a button that leaves: save what changed, close, then the one notice. */
   const finish = (after?: () => void) => {
     if (closing.current) return;
     closing.current = true;
@@ -245,7 +245,7 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
         <h2>{title}</h2>
         <p className={w.status}>{ongoing ? '◐ ' : ''}{windowStatus(root, today)}</p>
       </div>
-      <button type="button" className={w.done} data-record-window-done="" onClick={() => finish()}>완료</button>
+      <button type="button" className={w.done} data-record-window-done="" onClick={() => finish()}>닫기</button>
     </header>
     {kids && (actions
       ? <button type="button" className={w.kids} data-record-kids="" onClick={detail(rootId)}>{kids}<span aria-hidden="true"> ›</span></button>

@@ -56,7 +56,7 @@ test('C②: a 하위 opens the window of the task above, its chip chosen, its nu
   assert.match(html, /data-record-sheet=""/, 'the other sheets still see a record window open (Esc guards)');
   assert.ok(t.includes('|발표 자료 만들기|'), t);
   assert.ok(t.includes('◐ 하는 중 · 12/5 시작 · 3일째'), t);
-  assert.match(html, /data-record-window-done=""[^>]*>완료</);
+  assert.match(html, /data-record-window-done=""[^>]*>닫기</);
   assert.ok(t.includes('하위 1/3 · ✓ 자료 조사 · 초안 40% · 리허설'), t);
   assert.ok(t.includes('|오늘 어디까지|12/7 (월)|'), t);
   assert.deepEqual([...html.matchAll(/data-record-step="([^"]+)"/g)].map(m => m[1]), ['p', 'b', 'c']);

@@ -155,7 +155,7 @@ export function FlowImportSheet({
             className="tuImp14-btn tuImp14-btn-s"
             onClick={() => setEditingFolder(false)}
           >
-            완료
+            닫기
           </button>
         </div>
       ) : (
