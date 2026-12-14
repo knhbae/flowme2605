@@ -13,7 +13,7 @@ const req = createRequire(__filename);
 const classes: Record<string | symbol, unknown> = new Proxy({}, { get: (_t, k) => k === 'default' ? classes : k === '__esModule' ? undefined : typeof k === 'string' ? k : undefined });
 req.extensions['.css'] = m => { m.exports = classes; };
 Object.assign(globalThis, { React });
-const { renameControl, InlineFolderTitle, FolderSettingsSheet, folderSettingsPatch } = req('./FolderForm') as typeof import('./FolderForm');
+const { renameControl, renameTarget, InlineFolderTitle, FolderSettingsSheet, folderSettingsPatch } = req('./FolderForm') as typeof import('./FolderForm');
 const { FolderMoreMenu, ImportedFlowMenu, folderProgressLine } = req('./FoldersView') as typeof import('./FoldersView');
 const { FolderMenuV14Sheet } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
@@ -284,12 +284,12 @@ test('review P1-3: a name changed elsewhere meanwhile is never overwritten silen
   assert.deepEqual(saved, []);
   assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'saved');
   assert.deepEqual(saved, ['이사 준비 (A)']);
-  // Unmount with an untouched field after the other tab's change: no save at all.
+  // Unmount with an untouched field after the other tab's change: nothing typed, nothing sent.
   stored = '이사 준비'; c = make(); stored = '이사 준비 (B)';
-  assert.equal(c.flush('이사 준비'), 'stale-closed');
+  assert.equal(c.flush('이사 준비'), 'unchanged');
   assert.deepEqual(saved, ['이사 준비 (A)']);
-  // The component reads the stored name from the store.
-  assert.match(read('FolderForm.tsx'), /latest:\(\)=>store\.getFolders\(\)\.find\(item=>item\.id===folder\.id/);
+  // The component reads the stored name through renameTarget at the moment of saving.
+  assert.match(read('FolderForm.tsx'), /latest:\(\)=>renameTarget\(store,folder\.id,sessionOwner\)/);
 });
 
 test('review P2-1 · P2-2: the field scrolls on screen before focus; the 기준 날 hint says what it changes', () => {
@@ -298,6 +298,86 @@ test('review P2-1 · P2-2: the field scrolls on screen before focus; the 기준 
   const store = { readOnly: false } as unknown as TuStore;
   const folder = { id: 'folder-a', title: '이사 준비', sort_key: 'K1', color: 'orange', icon: 'box', end_date: '2027-01-22', pinned: false } as unknown as TuFolder;
   const html = renderToStaticMarkup(React.createElement(FolderSettingsSheet, { store, folder, close: () => {} }));
-  assert.match(html, /폴더 목록의 남은 날\(D-\)을 이 날로 세요\. 할 일에 정한 기준 날은 그대로예요\./);
+  assert.match(html, /할 일에 정한 기준 날이 없을 때 폴더 목록의 남은 날\(D-\)을 이 날로 세요\./);
   assert.doesNotMatch(html, />남은 날\(D-\)을 이 날로 세요</);
+});
+
+// Review round 3 (12/14): one rule for every save. See renameControl and renameTarget.
+type FakeFolder = { id: string; title: string; deleted_at?: string | null };
+function fakeStore(folders: FakeFolder[], owner = 'owner-a', closed = false) {
+  const ctl = new AbortController(); if (closed) ctl.abort();
+  return { owner, readOnly: false, closeSignal: ctl.signal, getFolders: () => folders as unknown as readonly TuFolder[] };
+}
+function guarded(store: ReturnType<typeof fakeStore>, session: (() => string | null) | null) {
+  const saved: string[] = [];
+  const c = renameControl({ original: '이사 준비', save: t => saved.push(t), close: () => {}, isDuplicate: () => false,
+    latest: () => renameTarget(store, 'folder-a', session) });
+  return { c, saved };
+}
+
+test('review round 3 (a): a folder deleted elsewhere is never renamed (no folder.set to revive it), on any path', () => {
+  const folders: FakeFolder[] = [{ id: 'folder-a', title: '이사 준비', deleted_at: null }];
+  const store = fakeStore(folders);
+  for (const exit of ['blur', 'flush', 'enter', 'composition'] as const) {
+    folders[0].deleted_at = null;
+    const { c, saved } = guarded(store, () => 'owner-a');
+    folders[0].deleted_at = '2026-12-14T10:00:00Z'; // another tab: 폴더 지우기 (할 일도 같이)
+    const r = exit === 'blur' ? c.blur('이사 준비 (A)') : exit === 'flush' ? c.flush('이사 준비 (A)')
+      : exit === 'enter' ? c.keyDown(key('Enter'), '이사 준비 (A)') : (c.compositionStart(), c.blur('이사 준비 (A)'), c.settle('이사 준비 (A)'));
+    assert.equal(r, 'gone', exit);
+    assert.equal(c.dropped, '이사 준비 (A)', 'the draft stays in the notice');
+    assert.deepEqual(saved, [], exit);
+  }
+  // Gone from the list entirely (purged or never synced here): same.
+  const empty = guarded(fakeStore([]), null);
+  assert.equal(empty.c.blur('이사 준비 (A)'), 'gone'); assert.deepEqual(empty.saved, []);
+});
+
+test('review round 3 (b): after sign-out or an account switch, nothing lands in the old account\'s queue', () => {
+  const folders: FakeFolder[] = [{ id: 'folder-a', title: '이사 준비', deleted_at: null }];
+  let signedIn: string | null = 'owner-a';
+  // Another tab signs out: TuApp's owner is null before this screen unmounts or its store closes.
+  let g = guarded(fakeStore(folders), () => signedIn); signedIn = null;
+  assert.equal(g.c.flush('이사 준비 (A)'), 'gone'); assert.deepEqual(g.saved, []);
+  // Another tab switches to account B.
+  signedIn = 'owner-a'; g = guarded(fakeStore(folders), () => signedIn); signedIn = 'owner-b';
+  assert.equal(g.c.blur('이사 준비 (A)'), 'gone'); assert.deepEqual(g.saved, []);
+  // The store already closed (the old account's lifetime ended).
+  g = guarded(fakeStore(folders, 'owner-a', true), () => 'owner-a');
+  assert.equal(g.c.keyDown(key('Enter'), '이사 준비 (A)'), 'gone'); assert.deepEqual(g.saved, []);
+  // Same account, open store, folder there: the save goes through.
+  g = guarded(fakeStore(folders), () => 'owner-a');
+  assert.equal(g.c.blur('이사 준비 (A)'), 'saved'); assert.deepEqual(g.saved, ['이사 준비 (A)']);
+  // TuApp provides who is signed in now; the rename reads it from context.
+  assert.match(read('../TuApp.tsx'), /const sessionOwner = useCallback\(\(\) => currentOwner\.current, \[\]\);/);
+  assert.match(read('../TuApp.tsx'), /<TuSessionOwnerContext\.Provider value=\{sessionOwner\}>\{workspace\}<\/TuSessionOwnerContext\.Provider>/);
+  assert.match(read('FolderForm.tsx'), /sessionOwner=useContext\(TuSessionOwnerContext\)/);
+});
+
+test('review round 3 (c): after the conflict notice only a second Enter replaces the newer name; ⋯, blur or leaving drop the draft', () => {
+  const folders: FakeFolder[] = [{ id: 'folder-a', title: '이사 준비', deleted_at: null }];
+  for (const exit of ['blur', 'flush', 'composition'] as const) {
+    folders[0].title = '이사 준비';
+    const { c, saved } = guarded(fakeStore(folders), () => 'owner-a');
+    folders[0].title = '이사 준비 (B)';
+    assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'stale');
+    const r = exit === 'blur' ? c.blur('이사 준비 (A)') : exit === 'flush' ? c.flush('이사 준비 (A)')
+      : (c.compositionStart(), c.blur('이사 준비 (A)'), c.settle('이사 준비 (A)'));
+    assert.equal(r, 'stale-closed', exit);
+    assert.equal(c.dropped, '이사 준비 (A)');
+    assert.deepEqual(saved, [], exit);
+  }
+  folders[0].title = '이사 준비';
+  const { c, saved } = guarded(fakeStore(folders), () => 'owner-a');
+  folders[0].title = '이사 준비 (B)';
+  assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'stale');
+  assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'saved');
+  assert.deepEqual(saved, ['이사 준비 (A)']);
+});
+
+test('review round 3 P2: a card shows one D-n; the task-linked 기준 날 wins over the folder date', () => {
+  const src = read('FolderJourneyList.tsx');
+  assert.match(src, /const statusTag = card\.statusTag\?\.kind === 'dday' && badges\.get\(card\.folder\.id\) \? null : card\.statusTag;/);
+  assert.match(src, /\{statusTag && <StatusTagView tag=\{statusTag\} \/>\}/);
+  assert.doesNotMatch(src, /<StatusTagView tag=\{card\.statusTag\}/);
 });

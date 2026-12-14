@@ -34,6 +34,7 @@ import { FlowNotesContext,notesForCopies,type FlowNotesCall } from './loopa/note
 
 import { PasteSplitContext,type PasteSplitCall } from './authoring/SplitOffer';
 import { FlowLineUndoGuard } from './loopa/MyFlowLine';
+import { TuSessionOwnerContext } from './session-owner';
 import styles from './today/TuToday.module.css';
 import {OLD_SCREEN_CLOSED_GATE,closedBookmarkTarget,useOldScreenClosed} from './old-screen';
 
@@ -76,6 +77,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const {pending,setAccepted}=useConsent(signedOwner,config?.consentGate);
   const owner=pending?undefined:signedOwner;
   const currentOwner = useRef<string|null>(null);
+  const sessionOwner = useCallback(() => currentOwner.current, []);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
   const [retry,setRetry] = useState(0);
   const oldClosed=useOldScreenClosed();
@@ -309,7 +311,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     // Fable P0-2: FlowLineUndoGuard takes a public line off the page however its check goes back on this device.
     const reviews=flows&&flowLinks&&(cut.creator||canReadMine);
     const notedOnly=<FlowNotesContext.Provider value={reviews?notes:null}>
-      {reviews&&<FlowLineUndoGuard store={screen.store}/>}{workspace}</FlowNotesContext.Provider>;
+      {reviews&&<FlowLineUndoGuard store={screen.store}/>}<TuSessionOwnerContext.Provider value={sessionOwner}>{workspace}</TuSessionOwnerContext.Provider></FlowNotesContext.Provider>;
     const noted=<PasteSplitContext.Provider value={cut.ai?splitRequest:null}>{notedOnly}</PasteSplitContext.Provider>;
     return flows||screen.preview?<FirstCutContext.Provider value={cut}><FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush} publishing={flows&&flowListing&&cut.creator} links={flows&&flowLinks} preview={screen.preview}>{noted}</FlowProvider></FirstCutContext.Provider>:workspace;}
   return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>

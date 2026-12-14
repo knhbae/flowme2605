@@ -187,6 +187,9 @@ export function FolderJourneyList({
 
   function renderCard(card: FolderJourneyCard) {
     const isSelected = selected === card.folder.id;
+    // 폴더 화면 1차 review round 3: one D-n per card. A task-linked 기준 날 badge wins; the folder's own date (폴더 설정)
+    // shows its D-n only when there is none, so D-39 and D-45 never sit side by side. Data rules unchanged.
+    const statusTag = card.statusTag?.kind === 'dday' && badges.get(card.folder.id) ? null : card.statusTag;
     return (
       <button
         type="button"
@@ -200,9 +203,9 @@ export function FolderJourneyList({
         <div className={s.cardTop}>
           <b>{card.pinned ? '📌 ' : ''}{card.folder.title}</b>
           {badges.get(card.folder.id) && <span className={s.tag} data-folder-card-dn={badges.get(card.folder.id)}>{badges.get(card.folder.id)}</span>}
-          {(card.statusTag || card.warnTag) && (
+          {(statusTag || card.warnTag) && (
             <span className={s.tags}>
-              {card.statusTag && <StatusTagView tag={card.statusTag} />}
+              {statusTag && <StatusTagView tag={statusTag} />}
               {card.warnTag && <span className={s.warnt}>{card.warnTag}</span>}
             </span>
           )}
