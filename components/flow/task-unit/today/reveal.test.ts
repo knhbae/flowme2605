@@ -389,11 +389,16 @@ function withWriteAnywhereEnv<T>(
     const cleanups = new Map<number, (() => void) | void>();
     const lastDeps = new Map<number, unknown[] | undefined>();
     let boxRefObj: { current: HTMLElement | null } | null = null;
+    const tasks = [
+      { id: 'a', folder_id: 'hub', parent_id: null, deleted_at: null, updated_at: '2026-12-08' },
+      { id: 'own', folder_id: null, parent_id: 'tomorrow', deleted_at: null, updated_at: '2026-12-08' },
+    ];
     const store = {
       readOnly: false,
       deviceId: 'dev-1',
       getFolders: () => [{ id: 'hub', title: '지식 허브', deleted_at: null, sort_key: 'a' }],
-      getTasks: () => [],
+      getTasks: () => tasks,
+      getTask: (id: string) => tasks.find(row => row.id === id),
     } as unknown as Parameters<typeof WriteAnywhere>[0]['store'];
     const rootFn = () => rootEl;
     const props = {
@@ -683,6 +688,30 @@ test('R2-4: .section의 display: flow-root는 오늘 탭([data-tu-scroll="days"]
   const css = readFileSync(cssPath, 'utf8');
   assert.match(css, /\.root\s+:global\(\[data-tu-scroll="days"\]\)\s+\.section\s*\{\s*display:\s*flow-root;\s*\}/);
   assert.doesNotMatch(css, /\.root\s+\.section\s*\{[^}]*display:\s*flow-root/);
+});
+
+test('오늘 폴더 경계에서 하위 줄 편집기가 등록돼 있어도 Enter는 폴더의 일반 줄을 연다', () => {
+  const { addBelowTarget } = req('../line/TuLineList') as typeof import('../line/TuLineList');
+  withWriteAnywhereEnv(({ doc, FakeElement: E, FakeTextArea: T, dispatchWin, dispatchRoot, mountWriteAnywhere }) => {
+    const calls: string[] = [];
+    const mounted = mountWriteAnywhere({ onInFolder: () => calls.push('folder') });
+    // The parent is away. Only the child's title and its folder's placement are visible here.
+    const title = new T({ attrs: { 'data-tu-title': 'own' }, rect: { top: 120, bottom: 166 } });
+    const line = new E({ attrs: { 'data-tu-line': 'own' }, rect: { top: 120, bottom: 166 }, children: [title] });
+    const place = new E({ attrs: { 'data-tu-place': '', 'data-tu-folder-id': 'hub', 'data-tu-parent-id': '' }, children: [line] });
+    const day = new E({ tagName: 'SECTION', attrs: { 'data-tu-day': '2026-12-08' }, rect: { top: 100, bottom: 230 }, children: [place] });
+    const remove = addBelowTarget({ el: () => line, insert: id => { calls.push(id); return true; } });
+    try {
+      dispatchWin('pointerdown', { target: day, clientY: 180, timeStamp: 100 });
+      dispatchRoot('click', { target: day, clientY: 180, timeStamp: 110 });
+      assert.ok(mounted.render());
+      const box = new E({ attrs: { 'data-wa-pop': '' } });
+      mounted.setPopBox(box);
+      doc.activeElement = box;
+      dispatchWin('keydown', { key: 'Enter', keyCode: 13, target: box });
+      assert.deepEqual(calls, ['folder']);
+    } finally { remove(); mounted.unmount(); }
+  });
 });
 
 test('새 줄 자리 (12/8): 빈 곳의 쓰기 줄은 만들 할 일의 동그라미 열(점선 원)·제목 열에서 시작하고, 조합 중 키는 가로채지 않는다', () => {
