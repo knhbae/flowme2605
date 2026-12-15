@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/15 낮 11시 50분대 기준 운영판은 통합 2차 `6f00ccda`(배포 `dpl_8iY5fSyaPBvEcLWSQnf4W7Mdt3Tj`, `a0iq1lvy8`, BUILD `RtNiILcy2GlXKkDgAM8Zt`), 앱 복귀 대상은 하는 중 자동 켬 `d463bbee`(`dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8`, `8r5cm8jfo`, BUILD `vCWjQc0AjahEPij3Q4ISr`)다. 되돌리기: `vercel promote dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8 --yes`. DB 함수는 그대로 둔다(폴더 가드 kept-other는 어느 앱 판도 처리한다). 그 앞은 하는 중 `24fce6fc`(`dpl_24jeqsGDYY1wtBWXPAUz2sWA7beh`, `4ycmy1m1s`, 자동 올림 꺼짐)다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/15 오후 3시 38분께 기준 운영판은 예시·폴더 묶음 `bb9c86c1`(브랜치 `claude/deploy-20261215c`, 배포 `dpl_BWh3PEbwP7x5ygR8Ud6fEXhyEhA7`, `hc1zoc3gn`, BUILD `DhuvYNY3SR0-NN-_woiek`), 앱 복귀 대상은 통합 2차 `6f00ccda`(`dpl_8iY5fSyaPBvEcLWSQnf4W7Mdt3Tj`, `a0iq1lvy8`, BUILD `RtNiILcy2GlXKkDgAM8Zt`)다. 되돌리기: `vercel promote dpl_8iY5fSyaPBvEcLWSQnf4W7Mdt3Tj --yes`. 이번 배포는 DB를 바꾸지 않았다. 그 앞은 하는 중 자동 켬 `d463bbee`(`dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8`, `8r5cm8jfo`)다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다(12/15 오후 `bb9c86c1`도 끝에 'Not authorized'를 찍었지만 Ready였고 도메인을 받았다). BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
