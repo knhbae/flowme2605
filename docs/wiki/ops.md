@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/15 아침 8시 20분대 기준 운영판은 하는 중 자동 켬 `d463bbee`(배포 `dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8`, `8r5cm8jfo`, BUILD `vCWjQc0AjahEPij3Q4ISr`), 앱 복귀 대상은 하는 중 `24fce6fc`(`dpl_24jeqsGDYY1wtBWXPAUz2sWA7beh`, `4ycmy1m1s`, BUILD `S_RKwZje-9-0rdCbG6A6b`, 자동 올림 꺼짐)다. 되돌리기: `vercel promote dpl_24jeqsGDYY1wtBWXPAUz2sWA7beh --yes`. DB 함수는 그대로 둔다(새 본문이 옛 명령도 받는다). 하는 중까지 빼려면 그 앞 일정 다듬기 `01e9afea`(`dpl_FryRos3FEWeBjGeemQpdC4ALoDJe`, `ai3nssxfu`)로 간다. 배포 복사본은 `D:/flowme-work/claude/vercel-ongoingon-deploy`(그 앞 `vercel-ongoing-deploy`)다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/15 낮 11시 50분대 기준 운영판은 통합 2차 `6f00ccda`(배포 `dpl_8iY5fSyaPBvEcLWSQnf4W7Mdt3Tj`, `a0iq1lvy8`, BUILD `RtNiILcy2GlXKkDgAM8Zt`), 앱 복귀 대상은 하는 중 자동 켬 `d463bbee`(`dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8`, `8r5cm8jfo`, BUILD `vCWjQc0AjahEPij3Q4ISr`)다. 되돌리기: `vercel promote dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8 --yes`. DB 함수는 그대로 둔다(폴더 가드 kept-other는 어느 앱 판도 처리한다). 그 앞은 하는 중 `24fce6fc`(`dpl_24jeqsGDYY1wtBWXPAUz2sWA7beh`, `4ycmy1m1s`, 자동 올림 꺼짐)다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
@@ -10,6 +10,7 @@
 - 첫 판 DB 변경 3건을 적용했고 지문 8개가 일치했다. 첫 판 스위치는 꺼져 있고 초대 목록은 비어 있다. 후기 공개를 켤 때 체크 취소 시 비공개로 돌리는 처리를 적용한다.
 - 12/13 00:05에 미리보기 계정의 알림 발송을 켤 예정이다. 서버 점검 뒤 시험 알림, 아침 8시 요약, 시작 10분 전 알림이 실제 기기에 한 번씩 오는지 확인한다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
 - 일정 줄 쓰기는 12/15 03:57 `8504e253`부터 켜져 있다(`EVENT_ROW_WRITE`, 운영 시험 계정 두 탭 다섯 장면 PASS). 12/10에 적용한 SQL은 다시 실행하지 않는다. 일정 전용 요약 SQL은 12/14 22:51에 운영에 적용했다(지문 `13166dcc`, 되돌리기 `runbooks/event-summary-20261217/rollback.sql`). 쓰기 판은 `ec25ec67`이다.
+- 12/15 11:42 운영 DB 1건(총괄 판단, MCP 적용, HOLD 없음). 지운 폴더 folder.set 가드(`tu_folder_stage2(jsonb,jsonb)` `770ff3ae`→`03dd549d`): 삭제보다 오래된 base의 folder.set은 kept-other, 폴더·할 일은 지운 채 남는다. `tu_folder_name_stage2` `d61566b2`, `tu_keys_internal_v1` `b50d2e6e`, `tu_operation_internal_v1` `c1a98e30`는 그대로. 백업 `flowme_backup_20261215.fn_defs`, 되돌리기는 `db-backups/20261215-folder-set-guard/APPLIED.md`(rollback md5 `caace0f4`).
 - 12/15 아침 운영 DB 2건(총괄 판단, MCP 적용, HOLD 없음). 07:13 하는 중 자동(`tu_task_ongoing_op_v1` `b6395a85`→`f069e9fd`), 07:14 시간 조각 옮기기 가드(`tu_time_block_op_v1` `0b63df1f`→`49ff75c3`). 도우미 `tu_ongoing_valid_v1` `2cf4d650`, `tu_keys_internal_v1` `b50d2e6e`, `tu_event_valid_v1` `782d6b91`, `tu_operation_internal_v1` `c1a98e30`는 그대로. 되돌리기는 앱을 먼저 내린 뒤 2→1 순서, `db-backups/20261215-ongoing-auto/APPLIED.md`.
 - 12/15 새벽 운영 DB 3건(총괄 판단, 백업·지문·되돌리기 SQL은 `db-backups/20261215-*`). 01:17 일정 끝냄·기록·종류 되돌리기 막기(`op_internal` `c1a98e30`, `kind_op` `269a1da3`). 01:40께 날짜만 되돌릴 때 순서(`tu_edit_internal_v1` `40c317a4`). 01:48 후기 판 순번(전역 시퀀스와 트리거, 함수 `44254566`·`c0a7b910`·`a6a7caf0`).
 
