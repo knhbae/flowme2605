@@ -1,8 +1,8 @@
 # 지금 FlowMe
 
-## 한눈에 (2026-12-16 자정 무렵, 한국 시각)
+## 한눈에 (2026-12-17 새벽, 한국 시각)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) Flow 탭 3a `eb62fb5c`** · 배포 `dpl_H33cuP5stPmt7kNbLC5EicuEJda2`(`dvbe0skod`) · BUILD `wivefFO9jRTYT69jnOq_E`. 12/16 자정 무렵(브랜치 `claude/flowtab-3a-20261216` = `e544ab4c` + 3a `fb6f833c` + r2). 오늘 화면에서 받은 Flow 단계를 만든 사람·분류 색·진행(1/8)·다음 단계와 한 덩어리로, 날짜 지난 단계에 '오늘 하기'(그 단계 하나만, 날짜 연결 전파 없음, 되돌리기), 체크 뒤 기록 칩 고지 문구, 체크 원 28px. DB 변경 없음. 리뷰 FIX(P1 날짜 연결 전파, P2 글씨)→r2 READY. check-facts PASS, 배포 뒤 health·/alpha·Flow 5개 200, 오류 로그 0, 시험 계정 오늘 화면 Flow 묶음 확인. 되돌리기: `vercel promote dpl_De7kAMwoD8s78oiZ7bcEXfSFEzVD --yes`(`e544ab4c`). 다음: 3b(막힘 신호·10명 합계, DB). 실기기·본 계정 미확인.
+- 운영: **Vercel `flowme-alpha`(hnd1) Flow 탭 6묶음 `9f292f94`** · 배포 `dpl_DnPZYWkWMDFb1xB4xjFGTmujZjws`(`nx53zdvb7`) · BUILD `KETggONlIsWe4HAsy3Mp9`. 12/17 새벽(브랜치 `claude/flowtab-b6-20261217` = `eb62fb5c` + 6묶음). 받은 Flow를 끝내거나 '그만둘래요' 하면 한 장(끝낸 단계·활동일·결과 칩·막혔던 단계 후보·나만 보는 한 줄, 미리 고른 것 없음, 빈 채 닫으면 저장 없음). 결과 칩은 기기에만(동기화엔 DB 칸 필요), '고쳐서 보내기' 원본 표시는 DB 경로 필요로 보류. DB 변경 없음. 4+6 합본 리뷰에서 6묶음 P0–P2 없음, 단독 후보 확인 READY. check-facts PASS, 배포 뒤 health·/alpha·Flow 5개 200, 오류 로그 0. 되돌리기: `vercel promote dpl_H33cuP5stPmt7kNbLC5EicuEJda2 --yes`(`eb62fb5c`). 4묶음(다시 맞추기)은 날짜 연결 동기화 문제로 보류(브랜치 `claude/int-20261217b` 보존), 3b(막힘 신호, DB)는 리뷰 중. 실기기·본 계정 미확인.
 - 앱을 되돌릴 판은 폴더 v4·반복 묶음 `d799b1d8`(배포 `dpl_bWFmcZaPic6mmBUruee1J57hZHa1`, `mcklapt5a`)다. DB 가드 되돌리기는 scratch `db-backups/20261215-detach-record-guard/rollback.sql`. PC 예비(3105·감독기·터널)는 12/15 밤 사용자 승인으로 껐고 자동 시작 작업도 껐다. 다음: 1~2주 써 보고 캘린더를 거의 안 열면 안 B(한 탭) 검토, 역방향 경합, 폴더 기간 띠.
 - **메뉴 트리 v2 ①~④를 모두 배포했다(12/14 사용자 승인).** 아래 탭은 오늘·캘린더·폴더·Flow 넷이고, 찾기·설정은 머리의 🔍·⚙에 있다. 후기 지우기 재설계와 서버 후속(날짜만 되돌릴 때 순서)도 닫았다. 일정 줄 쓰기도 12/15 새벽에 켰다(`8504e253`, 다듬기 `01e9afea`). 일부 기록→하는 중(시안 v1.2)도 12/15 아침 `24fce6fc`·`d463bbee`로 배포했다. 남은 것: 목표 달성 때 미래 블록 자동 빼기, 메모 개선과 할 일 나누기(사용자 생각 12/15, 둘 다 나중). 12/15 낮 `6f00ccda`로 여러 날 시뮬레이션 수정과 넘긴 P3 묶음을, 오후 `bb9c86c1`로 예시 86개와 폴더 탭 수정을 냈다.
 - **12/13 00:10에 미리보기 계정의 시각 알림 발송을 켰다.** 첫 판 공개와는 별개다. 03 적용, Edge v4, 80 검사(OFF·ON)가 모두 통과했고, 1분 tick이 돈다. 사용자 폰에 시험 알림이 왔다. 아침 요약도 이제 08:00 예약이 아니라 tick으로 간다. 문제가 생기면 끄고, 그날은 다시 켜지 않는다.
