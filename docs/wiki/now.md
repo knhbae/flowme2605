@@ -1,8 +1,8 @@
 # 지금 FlowMe
 
-## 한눈에 (2026-12-17 밤, 한국 시각)
+## 한눈에 (2026-12-18 새벽, 한국 시각)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) 4묶음 A `e858e0a5`(스위치 OFF)** · 배포 `dpl_zKCQEMUBGFoP8vqPhUw2BhayH6iX` · BUILD `PdYxep_UF-48UzQbNCdy3`. 12/17 밤. 4묶음(밀린 일정 다시 맞추기, 날짜를 서버가 한 번에 계산)을 운영 DB에 legacy로 설치했고(백업 `flowme_backup_20261218`, 36/36 지문, Advisor 새 항목은 예상 2건) 앱은 `FLOWME_TU_DATE_A_WRITE`를 끈 채 배포해 보이는 변화가 없다. 켜기 전: Flow 판 허용 목록, hold→active, 테스트 계정·창업자 확인. 같은 날 앞서 3b 막힘 신호(`29cdcd7a`, DB 적용·스위치 켬), PC 할 일 사이 쓰기(`b615b7b1`) → 창업자 의견으로 ⊕를 빼고 + 끌기 하나로(말풍선 안내, 이번 주·이번 달·올해·폴더에 놓기, `df403e0c`). 되돌리기: `vercel promote dpl_7jqKjbCMPBn6XiMu14BndKicst4d --yes`(`df403e0c`). DB 원복은 scratch `db-backups/20261218-date-a/PROD-RUN.md` §7(날짜 영수증 0건일 때만).
+- 운영: **Vercel `flowme-alpha`(hnd1) 4묶음 A `142bfad6`(스위치 ON)** · 배포 `dpl_BwMWDm14EGvbKPiEq29BDQLCawBF` · BUILD `csgjYb64aUE5EE8Dvbxn3`. 12/18 새벽. 4묶음(밀린 일정 다시 맞추기, 날짜를 서버가 한 번에 계산)을 켰다: Flow 판 허용 목록(자동 이동 7개, QA 의료 1개, 나머지는 미분류라 자동 이동 없음) 적용 → hold → 앱 스위치 ON → active. DB는 이제 legacy로 돌아가지 않는다. 켠 뒤 찾은 버그(기준 날이 있는 폴더의 일반 할 일 날짜 저장 실패)와 의료·미분류 안내 문구를 `142bfad6`으로 고쳤다. 기준 날 자체를 옮기거나 지우는 남은 경로는 고치는 중. 멈추기: 스위치 OFF 재배포 뒤 scratch `db-backups/20261218-date-a/hold-v2.sql`. 앱 되돌리기: `vercel promote dpl_CQj9rXHvzAvqSJpXZj1DhM5kCCo1 --yes`(`e858e0a5`, 스위치 ON). 5묶음(만드는 쪽)은 구현·리뷰 중.
 - 앱을 되돌릴 판은 폴더 v4·반복 묶음 `d799b1d8`(배포 `dpl_bWFmcZaPic6mmBUruee1J57hZHa1`, `mcklapt5a`)다. DB 가드 되돌리기는 scratch `db-backups/20261215-detach-record-guard/rollback.sql`. PC 예비(3105·감독기·터널)는 12/15 밤 사용자 승인으로 껐고 자동 시작 작업도 껐다. 다음: 1~2주 써 보고 캘린더를 거의 안 열면 안 B(한 탭) 검토, 역방향 경합, 폴더 기간 띠.
 - **메뉴 트리 v2 ①~④를 모두 배포했다(12/14 사용자 승인).** 아래 탭은 오늘·캘린더·폴더·Flow 넷이고, 찾기·설정은 머리의 🔍·⚙에 있다. 후기 지우기 재설계와 서버 후속(날짜만 되돌릴 때 순서)도 닫았다. 일정 줄 쓰기도 12/15 새벽에 켰다(`8504e253`, 다듬기 `01e9afea`). 일부 기록→하는 중(시안 v1.2)도 12/15 아침 `24fce6fc`·`d463bbee`로 배포했다. 남은 것: 목표 달성 때 미래 블록 자동 빼기, 메모 개선과 할 일 나누기(사용자 생각 12/15, 둘 다 나중). 12/15 낮 `6f00ccda`로 여러 날 시뮬레이션 수정과 넘긴 P3 묶음을, 오후 `bb9c86c1`로 예시 86개와 폴더 탭 수정을 냈다.
 - **12/13 00:10에 미리보기 계정의 시각 알림 발송을 켰다.** 첫 판 공개와는 별개다. 03 적용, Edge v4, 80 검사(OFF·ON)가 모두 통과했고, 1분 tick이 돈다. 사용자 폰에 시험 알림이 왔다. 아침 요약도 이제 08:00 예약이 아니라 tick으로 간다. 문제가 생기면 끄고, 그날은 다시 켜지 않는다.
