@@ -1,8 +1,8 @@
 # 지금 FlowMe
 
-## 한눈에 (2026-12-18 새벽, 한국 시각)
+## 한눈에 (2026-12-18 낮, 한국 시각)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) `de5a7820` = 5묶음 + 연결된 계획 담기(4묶음 A 스위치 ON 포함)** · 배포 `dpl_CsbADPCdRjkRU6wc9h3VitWAnZXt` · BUILD `Wc5NSS3KSCAwWwYEztIiU`. 12/18. 4묶음(날짜를 서버가 한 번에 계산)을 켰고 DB는 legacy로 돌아가지 않는다. 켠 뒤 날짜 버그와 기준 날 경로를 `142bfad6`·`dcc100af`로 고쳤다. 5묶음(만드는 쪽): 마무리 시트, 내가 만든 것, 탭 이름, 공식 Flow 링크. 기준 날이 연결된 계획을 새 폴더에 담기: DB plan-links v1 적용 + 스위치 `FLOWME_TU_PLAN_LINKS=on`. 멈추기: 날짜 스위치 OFF 재배포 뒤 scratch `db-backups/20261218-date-a/hold-v2.sql`. 앱 되돌리기: `vercel promote dpl_12jdfnzDkzqTwL7LHG7nTnc3eG2S --yes`(`53cabe1e`). 7묶음(부탁 계획)은 리뷰 중.
+- 운영: **Vercel `flowme-alpha`(hnd1) `e6eeb25c` = 7묶음 부탁 계획(스위치 `FLOWME_ALPHA_TU_ASK_PLAN=enabled`) + 연결된 계획 담기 + 5묶음 + 4묶음 A** · 배포 `dpl_F5QQgwcAUSeiv9AqEwMGrMJ2pgdB` · BUILD `vuFS4gfHDMr5Fwte1n1D4`. 12/18. 부탁 링크에 할 일 여러 개와 단계별 날짜를 넣고, 받는 사람이 단계마다 체크하면 보낸 사람 목록에 "1/2 했어요"로 보인다(DB ask-step v1 적용, 하루 300건은 전체 링크와 단계 누름 합산). 만드는 사람의 보낸 링크 목록에도 같은 단계 줄이 나온다. 공개 목록은 열기로 했고 스위치는 사용자가 넣는다. 앱 내 계정 삭제는 권한 SQL과 삭제 범위가 정해지기 전까지 끈다. 앱 되돌리기: `vercel promote dpl_8K2xq7ASrxHNTbW3LqwZrRbhcvx5 --yes`(`f7d9a885`, 부탁 계획 꺼진 판). 날짜 멈추기: 날짜 스위치 OFF 재배포 뒤 scratch `db-backups/20261218-date-a/hold-v2.sql`.
 - 앱을 되돌릴 판은 폴더 v4·반복 묶음 `d799b1d8`(배포 `dpl_bWFmcZaPic6mmBUruee1J57hZHa1`, `mcklapt5a`)다. DB 가드 되돌리기는 scratch `db-backups/20261215-detach-record-guard/rollback.sql`. PC 예비(3105·감독기·터널)는 12/15 밤 사용자 승인으로 껐고 자동 시작 작업도 껐다. 다음: 1~2주 써 보고 캘린더를 거의 안 열면 안 B(한 탭) 검토, 역방향 경합, 폴더 기간 띠.
 - **메뉴 트리 v2 ①~④를 모두 배포했다(12/14 사용자 승인).** 아래 탭은 오늘·캘린더·폴더·Flow 넷이고, 찾기·설정은 머리의 🔍·⚙에 있다. 후기 지우기 재설계와 서버 후속(날짜만 되돌릴 때 순서)도 닫았다. 일정 줄 쓰기도 12/15 새벽에 켰다(`8504e253`, 다듬기 `01e9afea`). 일부 기록→하는 중(시안 v1.2)도 12/15 아침 `24fce6fc`·`d463bbee`로 배포했다. 남은 것: 목표 달성 때 미래 블록 자동 빼기, 메모 개선과 할 일 나누기(사용자 생각 12/15, 둘 다 나중). 12/15 낮 `6f00ccda`로 여러 날 시뮬레이션 수정과 넘긴 P3 묶음을, 오후 `bb9c86c1`로 예시 86개와 폴더 탭 수정을 냈다.
 - **12/13 00:10에 미리보기 계정의 시각 알림 발송을 켰다.** 첫 판 공개와는 별개다. 03 적용, Edge v4, 80 검사(OFF·ON)가 모두 통과했고, 1분 tick이 돈다. 사용자 폰에 시험 알림이 왔다. 아침 요약도 이제 08:00 예약이 아니라 tick으로 간다. 문제가 생기면 끄고, 그날은 다시 켜지 않는다.
