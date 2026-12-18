@@ -2,7 +2,7 @@
 
 ## 한눈에 (2026-12-18 낮, 한국 시각)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) `ae70667b` = Flow 탭 1단계**(브랜치 `claude/flowtab8-20261218`) · 배포 `dpl_Ffi3UFUy2hDPPyytFUx8AP1vsWGo` · BUILD `aGHg3vroQHSECM2JQoPRc`. 12/18 14시대 반영. 스위치 `FLOWME_ALPHA_TU_ASK_PLAN=enabled`와 `FLOWME_ALPHA_TU_PUBLIC_LISTING=enabled`는 오늘 일찍부터 둘 다 켜져 있다. 앱 내 계정 삭제는 계속 끈다. 바뀐 것: 부탁 받는 화면의 "했어요" 스위치가 할 일 목록 위로 올라왔고 끄면 "이제부터 체크는 이 기기에만 남아요"가 뜬다. 보낸 목록의 "아직"은 "받은 소식 없음"이 됐고 링크를 만든 뒤 [보낸 부탁 보기]가 나온다. 제작자의 [+ 만들기]는 한 번에 빈 Flow 편집기를 열고, 비어 있으면 "예시 보기"가 보인다. 밀린 일 카드는 오늘과 같은 수로 세고 같은 "다시 맞추기" 시트를 연다. 새 문구는 "계획" 대신 "Flow"로 쓴다(12/18 창업자 결정: 화면에서는 Flow라고 부른다). 앱 되돌리기: `vercel promote dpl_9PiKYwj6oQrC7WxePVY1icHdHPKu --yes`(`e6eeb25c`, BUILD `BBBha2rgngUkXKHJDflr_`). 날짜 멈추기: 날짜 스위치 OFF 재배포 뒤 scratch `db-backups/20261218-date-a/hold-v2.sql`.
+- 운영: **Vercel `flowme-alpha`(hnd1) `83fafb5d` = 마감 넘김 막기 + 공개 Flow 목록**(브랜치 `claude/int-20261218b`, `ae70667b` 위에 합침) · 배포 `dpl_7LoYzTH6Apt8mWgpMAUzFJmQv57U` · BUILD `uR3mynSoV7eIExCdzwnnq`. 12/18 저녁. 스위치 `FLOWME_ALPHA_TU_ASK_PLAN`과 `FLOWME_ALPHA_TU_PUBLIC_LISTING`은 켜져 있고 앱 내 계정 삭제는 계속 끈다. 바뀐 것: '다시 맞추기'에서 이정표(마감)를 넘기는 단계는 '마감 넘김'으로 따로 보이고, 마감이 지났으면 '그래도 옮기기'/'건너뛰기', 마감 전이면 '오늘 하기'를 골라야 적용된다. 같은 이정표 앞뒤 순서가 뒤집히면 줄 아래에 안내가 나오고, 남은 요일을 다 골라도 날이 모자라면 실제 상황을 말하는 문구가 나온다. Flow 첫 화면은 'FlowMe 공식' 표시를 없애고 4편을 펼친 채 두며, '새로 올라온 Flow'(최근 2편 + 모두 보기, 수치·순위 없음)를 둔다. [공개하기] 때 목록 표시를 명시로 확인한 Flow만 목록에 오르고 예전 공개작은 재확인 전까지 빠진다. DB: 읽기 함수 `flowme_tu_flow_public_list_v1`을 오늘 적용했다(EXECUTE는 anon·authenticated만, 목록은 지금 비어 있음). 앱 되돌리기: `vercel promote dpl_Ffi3UFUy2hDPPyytFUx8AP1vsWGo --yes`(`ae70667b`, BUILD `aGHg3vroQHSECM2JQoPRc`). 날짜 멈추기: 날짜 스위치 OFF 재배포 뒤 scratch `db-backups/20261218-date-a/hold-v2.sql`.
 - 앱을 되돌릴 판은 폴더 v4·반복 묶음 `d799b1d8`(배포 `dpl_bWFmcZaPic6mmBUruee1J57hZHa1`, `mcklapt5a`)다. DB 가드 되돌리기는 scratch `db-backups/20261215-detach-record-guard/rollback.sql`. PC 예비(3105·감독기·터널)는 12/15 밤 사용자 승인으로 껐고 자동 시작 작업도 껐다. 다음: 1~2주 써 보고 캘린더를 거의 안 열면 안 B(한 탭) 검토, 역방향 경합, 폴더 기간 띠.
 - **메뉴 트리 v2 ①~④를 모두 배포했다(12/14 사용자 승인).** 아래 탭은 오늘·캘린더·폴더·Flow 넷이고, 찾기·설정은 머리의 🔍·⚙에 있다. 후기 지우기 재설계와 서버 후속(날짜만 되돌릴 때 순서)도 닫았다. 일정 줄 쓰기도 12/15 새벽에 켰다(`8504e253`, 다듬기 `01e9afea`). 일부 기록→하는 중(시안 v1.2)도 12/15 아침 `24fce6fc`·`d463bbee`로 배포했다. 남은 것: 목표 달성 때 미래 블록 자동 빼기, 메모 개선과 할 일 나누기(사용자 생각 12/15, 둘 다 나중). 12/15 낮 `6f00ccda`로 여러 날 시뮬레이션 수정과 넘긴 P3 묶음을, 오후 `bb9c86c1`로 예시 86개와 폴더 탭 수정을 냈다.
 - **12/13 00:10에 미리보기 계정의 시각 알림 발송을 켰다.** 첫 판 공개와는 별개다. 03 적용, Edge v4, 80 검사(OFF·ON)가 모두 통과했고, 1분 tick이 돈다. 사용자 폰에 시험 알림이 왔다. 아침 요약도 이제 08:00 예약이 아니라 tick으로 간다. 문제가 생기면 끄고, 그날은 다시 켜지 않는다.
@@ -39,6 +39,8 @@
 - 다음 개발은 날짜 배치, 후기 작성·관리, 보낸 링크로 돌아와 고치기부터 진행한다. [진행판](backlog.md)에 기능별 번호를 정리했다. (D10)
 
 ## 운영 기록과 남은 확인
+
+- 12/18 저녁 운영 배포 `83fafb5d`(마감 넘김 막기 + 공개 Flow 목록, `dpl_7LoYzTH6Apt8mWgpMAUzFJmQv57U`, BUILD `uR3mynSoV7eIExCdzwnnq`). 운영 DB에 읽기 함수 `flowme_tu_flow_public_list_v1` 1개를 추가했다(EXECUTE anon·authenticated만, 목록은 비어 있음). 부탁 계획과 공개 목록 스위치는 켜진 그대로, 계정 삭제는 끔. 앱 복귀 대상은 `ae70667b`(`dpl_Ffi3UFUy2hDPPyytFUx8AP1vsWGo`, BUILD `aGHg3vroQHSECM2JQoPRc`)다.
 
 - 12/18 14:1x 운영 배포 `ae70667b`(Flow 탭 1단계, `dpl_Ffi3UFUy2hDPPyytFUx8AP1vsWGo`, BUILD `aGHg3vroQHSECM2JQoPRc`). DB 변경 없음. 부탁 계획과 공개 목록 스위치는 둘 다 켜진 상태 그대로다. 앱 복귀 대상은 `e6eeb25c`(`dpl_9PiKYwj6oQrC7WxePVY1icHdHPKu`, BUILD `BBBha2rgngUkXKHJDflr_`)다. 직전 운영이던 `e6eeb25c`는 7묶음 부탁 계획 + 연결된 계획 담기 + 5묶음 + 4묶음 A였다.
 
