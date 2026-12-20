@@ -1,5 +1,25 @@
 # Alpha 운영
 
+## 운영·되돌리기 (12/20 한국 시각)
+
+Vercel 운영판은 **`654cc07f`**다. 앱만 직전 판으로 돌릴 때는 `e4a62bc0`을 선택하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+
+| 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
+|---|---|---|---|
+| 18:45 `654cc07f` | FLOW_PAGE_V9 · STEP_BRIDGE_V9 · FLOW_MANAGE_V9 | `e4a62bc0` (dpl_FGbhTcCD…) | DB 변경 없음 |
+| 16:20 `e4a62bc0` | HOME_V9 | `56876437` (dpl_EchfHKUw…) | 읽기 함수 `flowme_tu_flow_home_v9` 추가(33faa8bc). 앱 복귀 또는 스위치 해제 후에만 rollback.sql로 제거한다. |
+| 14:30 `56876437` | LIVING_V8_TAB · LIVING_V8_PUBLIC | `44d46f39` (dpl_EWxsNmoQ…) | DB 변경 없음 |
+| 13:30 `44d46f39` | FINISH_SHARE | `04060fde` (dpl_DgW78hxN…) | 완주 한 줄은 `tu_flow_finish_control_v1`의 enabled를 false로 바꾸면 즉시 숨긴다. |
+| 13:00 `04060fde` | LINK_EDIT | `b074dcfe` (dpl_3VrXdVrL…) | DB 변경 없음 |
+| 12:00 `b074dcfe` | SUGGEST_PUBLIC | `cb5656be` (dpl_NBgJxZHS…) | 제안 공개는 `tu_flow_suggest_public_control_v1`의 enabled를 false로 바꾸면 즉시 멈춘다. |
+| 11:00 `cb5656be` | 팁·소감 저장 보호, 완주 카드 팁 | `43a422df` (dpl_Dt3Xu5hm…) | 앱부터 복귀한다. 새 앱이 쓰는 동안 `tu_flow_note_v1`(4cd061c1)을 되돌리면 저장이 거절된다. |
+| 03:00 `43a422df` | STEP_SUGGEST | `5f899416` (dpl_C4Ss41c5…) | 제안 표와 함수 3개를 추가했다. 앱 복귀 때 표는 남긴다. |
+| 새벽 `5f899416` | LIVING_HOME · LIVING_FINISH | `c68ab5d5` (dpl_FE2CGXDF…) | DB 변경 없음 |
+
+제안·완주 자료나 신고가 남아 복귀 SQL이 중단되면 공개 제어와 앱 스위치를 끄고 자료를 보존한다. 계정 삭제는 제안과 완주 표를 정리 절차에 추가할 때까지 끈다. 변경별 기록은 `db-backups/20261220-*/APPLIED.md`에 있다.
+
+### 12/19까지의 배포 이력 (복귀 대상은 당시 기준)
+
 12/9부터 Vercel에서 운영한다. 12/19 기준 운영판은 단계 팁 `a4c806f5`(배포 `dpl_8VRrPJr9…`, BUILD `BYkrIKsB…`, 스위치 `FLOWME_ALPHA_TU_STEP_TIP` 켬), 앱 복귀 대상은 `830a0a4e`(`dpl_EGQsptGK…`, BUILD `r6_wbsgX…`), 그 앞 복귀 대상은 `dfd580f6`이다. 배포 ID 전체는 `vercel ls`로 확인한다. 그 앞 12/18 밤 운영판은 작은 불편 4개 고침 `dfd580f6`(배포 `dpl_12Rrm3c8oLDMUS9t9gXinwEE977S`, BUILD `sx4OVpWJxC46YSoCjIhOv`, DB 변경 없음), 앱 복귀 대상은 `8154ba08`(`dpl_4ZM8xZJRfE5LxmQDvmomPCMRCJEu`): `vercel promote dpl_4ZM8xZJRfE5LxmQDvmomPCMRCJEu --yes`. 그 앞은 [공개하기] 입구 고침 `8154ba08`(배포 `dpl_4ZM8xZJRfE5LxmQDvmomPCMRCJEu`, BUILD `d3ZKCMK21Yld8EGfVpo_f`, DB 변경 없음), 앱 복귀 대상은 `83fafb5d`(`dpl_7LoYzTH6Apt8mWgpMAUzFJmQv57U`, BUILD `uR3mynSoV7eIExCdzwnnq`)다: `vercel promote dpl_7LoYzTH6Apt8mWgpMAUzFJmQv57U --yes`. 그 앞은 마감 넘김 막기 + 공개 Flow 목록 `83fafb5d`(브랜치 `claude/int-20261218b`), 그 앞 복귀 대상은 `ae70667b`(`dpl_Ffi3UFUy2hDPPyytFUx8AP1vsWGo`, BUILD `aGHg3vroQHSECM2JQoPRc`). 83fafb5d 배포 날 운영 DB에 읽기 함수 `flowme_tu_flow_public_list_v1`을 추가했다(EXECUTE anon·authenticated만, 목록은 비어 있음). 부탁 계획·공개 목록 스위치는 켜져 있고 계정 삭제는 끈다. 그 앞은 Flow 탭 1단계 `ae70667b`(DB 변경 없음). 그 앞은 Flow 탭 6묶음 `9f292f94`(브랜치 `claude/flowtab-b6-20261217`, 배포 `dpl_DnPZYWkWMDFb1xB4xjFGTmujZjws`, `nx53zdvb7`, BUILD `KETggONlIsWe4HAsy3Mp9`, DB 변경 없음). 그 앞은 Flow 탭 3a `eb62fb5c`(`dpl_H33cuP5stPmt7kNbLC5EicuEJda2`, `dvbe0skod`). 그 앞은 폴더 끝남 규칙 + Flow 탭 2묶음 `e544ab4c`(`dpl_De7kAMwoD8s78oiZ7bcEXfSFEzVD`). 그 앞은 PC 화면 나누기 + 폴더 보드 옮기기 `b1903669`(`dpl_9z6UtYHZhwHSahvLmN7h6YY4QQjz`). 그 앞은 Flow 탭 1묶음 + 폴더 탭 `4015b0e7`(`dpl_8Bf3mtNZofZ7FXB1LW4VTvDdW77H`). 그 앞은 폴더 옮기기 `10a9eea1`(`dpl_Bw6tot4P5pRQM8wo1ZhzrqQbSQ8i`). 그 앞 폴더 옮기기 배포의 DB 함수 3개 교체 — 마이그레이션 `20261216100000_flowme_tu_folder_move_v1`, 백업 스키마 `flowme_backup_20261216`; 앱 복귀 대상이던 오늘 목록 정리 `7a9cd707`(`dpl_3FiSeGZdDppavj2GzVSoGHpWw1Ad`, `odfjwsf01`)도 새 DB 함수와 호환. 되돌리기: 앱 먼저 `vercel promote dpl_3FiSeGZdDppavj2GzVSoGHpWw1Ad --yes`, DB는 앱을 되돌린 뒤에만 rollback.sql(활성 중첩 폴더가 있으면 FLATTEN_FIRST로 변경 없이 멈춤). 그 앞은 기록 규칙 정리 `51c2f3d3`(`dpl_CD52Q4p9Rex4UBCg2CcGkqsEJCC7`). 그 앞은 캘린더 폴더 기간 표시 `b465fcbd`(`dpl_2Mv6XfCsmDSY9zHcTVNYryDt9ABo`). 그 앞은 일정 끝 날짜 편집 `71d00eeb`(`dpl_8ukRxAc6XzRW6xyEkXNn2nTnNw6T`, `icpsjud7c`). 그 앞은 `fdc51233`(`dpl_6Nt5LV9TjbdgwWAD2ytJ6K4pEFRJ`, `ma9a6dlvp`). 그 앞은 안 A 묶음 `0f5206b3`(`dpl_6Qsr5HUfXFKxMk3fA2TyXJugRebZ`). 같은 새벽 운영 DB에 옮긴 회차 기록 차단 가드를 적용했다(3함수, 되돌리기는 scratch `db-backups/20261216-moved-round-record/rollback.sql`; 앱만 되돌려도 가드는 옛 앱과 맞물린다). 같은 밤 운영 DB에 회차 옮기기 기록 가드를 적용했다(`tu_dispatch_stage3` `6904f43bf34e4d7805321f6cddec379c`→`89a7031c4ce7affc0c78ebfddae81129`, 되돌리기는 scratch `db-backups/20261215-detach-record-guard/rollback.sql`). PC 예비 3105·감독기·터널은 12/15 밤 껐다(자동 시작 작업 꺼짐, APP8 백업 작업은 그대로). 그 앞은 `6f00ccda`(`dpl_8iY5fSyaPBvEcLWSQnf4W7Mdt3Tj`). 이번 배포는 DB를 바꾸지 않았다. 그 앞은 하는 중 자동 켬 `d463bbee`(`dpl_CVUZ8QSDdS6Lyp31fBnVyxcAgWM8`, `8r5cm8jfo`)다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다(12/15 오후 `bb9c86c1`도 끝에 'Not authorized'를 찍었지만 Ready였고 도메인을 받았다). BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다.
 
 ## 12/12 운영 기준
