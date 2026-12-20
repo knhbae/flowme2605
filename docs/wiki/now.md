@@ -2,7 +2,8 @@
 
 ## 한눈에 (2026-12-21, 한국 시각)
 
-- **06:25 운영판은 `eed2760b`다**(배포 `dpl_CGUnrost…`, BUILD `NKII6zNV…`). 공개 목록 밖 Flow(링크 공유 등)를 시작했으면 앱 안 Flow 페이지가 '공개가 끝났어요' 대신 내가 받은 내용을 보여 준다. 되돌리기: `9bd1e20a`(`dpl_7y1PnNCk…`) promote. 다음: '그만두기' 입구 하나(리뷰 중).
+- **07:15 운영판은 `c35a784e`다**(배포 `dpl_D6eRk38Y…`, BUILD `CYiACgh4…`). 시작한 Flow는 Flow 페이지·Flow 탭 카드 ····단계 시트의 '그만두기' 하나로 잠시 멈추거나 폴더째 휴지통으로 보낸다(지울 개수를 먼저 보여 주고, 바뀌면 다시 확인). 되돌리기: `eed2760b`(`dpl_CGUnrost…`) promote.
+- 앞 판: - **06:25 운영판은 `eed2760b`다**(배포 `dpl_CGUnrost…`, BUILD `NKII6zNV…`). 공개 목록 밖 Flow(링크 공유 등)를 시작했으면 앱 안 Flow 페이지가 '공개가 끝났어요' 대신 내가 받은 내용을 보여 준다. 되돌리기: `9bd1e20a`(`dpl_7y1PnNCk…`) promote. 다음: '그만두기' 입구 하나(리뷰 중).
 - 앞 판: - **05:20 운영판은 `9bd1e20a`다**(배포 `dpl_7y1PnNCk…`, BUILD `iryAfVuo…`). v12 다듬기: 오늘 탭 Flow 줄의 'N일째 · 팁 N개 ›'가 제목 칸 안으로, Flow 폴더 머리에 '오늘: 단계 ›'. 되돌리기: `0ca8449e`(`dpl_9ojrkKAd…`) promote.
 - 앞 판: - **04:20 운영판은 `0ca8449e`다**(배포 `dpl_9ojrkKAd…`, BUILD `nU0W1yIw…`). Flow 단순화 v12를 켰다: 처음 온 사람은 무엇인지·시작하기·하루 한 단계만 본다. 시작은 한 번 누르면 끝(날짜가 필요한 Flow만 날짜 하나), 오늘 탭 Flow 줄은 'N일째 ›' 한 줄, 완주는 한 줄·공개 범위·남기기. 되돌리기 버튼은 없음(폴더에서 지움). 스위치 `FLOW_V12` 켬, DB 변경 없음. 되돌리기: `FLOW_V12` 끄고 재배포 또는 `0c31aea2`(`dpl_9ehvGknh…`) promote.
 - 앞 판: **03:00 `0c31aea2`**(배포 `dpl_9ehvGknh…`, BUILD `r0GztTdb…`). Flow 깊은 화면 v11(단계 비교·메뉴, 만든 사람 고치기, 완주, 관리)을 켰다. 서버: 공개 Flow 31번째도 열림, 목록 (시각, id) 커서, 첫 화면 새 판 요약, 계정 지우기는 남의 기록이 사라지면 거절, 달력 즉시 Esc. 스위치 `FLOW_V11` 켬, `FLOW_V12`는 꺼 둔 채 포함(단순화 v12는 3차 수정 중). DB p3srv 적용(앱 다음). 되돌리기: DB rollback.sql 먼저, 그다음 `356c6fbf`(`dpl_3qir1cJj…`) promote.
