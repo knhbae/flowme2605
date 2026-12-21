@@ -2,10 +2,12 @@
 
 ## 운영·되돌리기 (12/22 한국 시각)
 
-Vercel 운영판은 **`30897160`**이다(12/22 01:40, dpl_Cut4cpZv…). 앱만 직전 판으로 돌릴 때는 `7ace9ccd`(dpl_526oPNfU…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`08466f7c`**이다(12/22 04:45, dpl_BzyN4Q6i…). 앱만 직전 판으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/22 04:45 `08466f7c` | 다른 날에 쓰기(FLOWME_ALPHA_TU_ADD_OTHER_DAY 켬, 미리보기 계정만). 모든 계정: 되돌리기는 이 화면을 연 뒤의 변경만 | `23631c8f` (dpl_7DuMB1Q3…) promote 또는 스위치 끄고 재배포(되돌리기 범위는 앱 복귀로만 돌아감) | DB 변경 없음 |
+| 12/22 03:35 `23631c8f` | 규칙 감사 2차 첫 조각. 늘 켜짐: 늦은 '하는 중' 시작 되돌리기는 다른 기기의 멈춤·재개를 지킴, 보류된 되돌리기 재시도. FLOWME_ALPHA_TU_RULEFIX2(꺼짐): 받은 Flow 다시 시작, Date A '하는 중' 되돌리기 | `30897160` (dpl_Cut4cpZv…) promote | 03:20 함수 4개(`rulefix2_state_v1`) 먼저 적용, 옛 앱과 맞물림. DB까지 되돌릴 때는 스위치를 끈 앱에서 rollback.sql(`db-backups/20261222-rulefix2-state/APPLIED.md`) |
 | 12/22 01:40 `30897160` | 규칙 감사 1차 수정(시간표 해제·긴 제목·폴더 바꾸기 보호, 안 되는 버튼 숨김). 스위치 없음, 모두에게 켜짐 | `7ace9ccd` (dpl_526oPNfU…) promote | DB 변경 없음 |
 | 12/21 20:30 `7ace9ccd` | 끝낸 일 폴더 바꾸기(FLOWME_ALPHA_TU_ORGANIZE_DONE) | `ed272049` (dpl_4use1MNf…) 또는 스위치 끄고 재배포 | DB 변경 없음 |
 | 12/21 12:20 `ed272049` | PC Flow 탭 배치 C(FLOWME_ALPHA_TU_FLOW_PC, FLOW_V12 안) | `b09e4e9c` (dpl_4QuHBRip…) 또는 스위치 제거 후 재배포 | DB 변경 없음 |
@@ -34,6 +36,7 @@ Vercel 운영판은 **`30897160`**이다(12/22 01:40, dpl_Cut4cpZv…). 앱만 �
 - 첫 판 DB 변경 3건을 적용했고 지문 8개가 일치했다. 첫 판 스위치는 꺼져 있고 초대 목록은 비어 있다. 후기 공개를 켤 때 체크 취소 시 비공개로 돌리는 처리를 적용한다.
 - 12/13 00:05에 미리보기 계정의 알림 발송을 켤 예정이다. 서버 점검 뒤 시험 알림, 아침 8시 요약, 시작 10분 전 알림이 실제 기기에 한 번씩 오는지 확인한다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
 - 일정 줄 쓰기는 12/15 03:57 `8504e253`부터 켜져 있다(`EVENT_ROW_WRITE`, 운영 시험 계정 두 탭 다섯 장면 PASS). 12/10에 적용한 SQL은 다시 실행하지 않는다. 일정 전용 요약 SQL은 12/14 22:51에 운영에 적용했다(지문 `13166dcc`, 되돌리기 `runbooks/event-summary-20261217/rollback.sql`). 쓰기 판은 `ec25ec67`이다.
+- 12/22 03:20 운영 DB 1건(총괄 판단, MCP 적용, Codex READY 뒤). 마이그레이션 `20261222090000_flowme_tu_rulefix2_state_v1`: `tu_apply_internal_v1` `47b01caf`→`34d21873`, `tu_task_ongoing_op_v1` `f069e9fd`→`4596a10a`, `tu_flow_publish_v1` `7b83e4e5`→`d053d908`, `tu_flow_publish_v2` `61b31cad`→`58e3861d`. oid·소유자·권한 그대로, 데이터·표 변경 없음, Advisor 경고 변화 없음. 백업 `flowme_backup_20261222.fn_defs_rulefix2`, 되돌리기는 `db-backups/20261222-rulefix2-state/APPLIED.md` 순서(스위치 끈 앱 → rollback.sql → 적용 전 지문 확인).
 - 12/15 11:42 운영 DB 1건(총괄 판단, MCP 적용, HOLD 없음). 지운 폴더 folder.set 가드(`tu_folder_stage2(jsonb,jsonb)` `770ff3ae`→`03dd549d`): 삭제보다 오래된 base의 folder.set은 kept-other, 폴더·할 일은 지운 채 남는다. `tu_folder_name_stage2` `d61566b2`, `tu_keys_internal_v1` `b50d2e6e`, `tu_operation_internal_v1` `c1a98e30`는 그대로. 백업 `flowme_backup_20261215.fn_defs`, 되돌리기는 `db-backups/20261215-folder-set-guard/APPLIED.md`(rollback md5 `caace0f4`).
 - 12/15 아침 운영 DB 2건(총괄 판단, MCP 적용, HOLD 없음). 07:13 하는 중 자동(`tu_task_ongoing_op_v1` `b6395a85`→`f069e9fd`), 07:14 시간 조각 옮기기 가드(`tu_time_block_op_v1` `0b63df1f`→`49ff75c3`). 도우미 `tu_ongoing_valid_v1` `2cf4d650`, `tu_keys_internal_v1` `b50d2e6e`, `tu_event_valid_v1` `782d6b91`, `tu_operation_internal_v1` `c1a98e30`는 그대로. 되돌리기는 앱을 먼저 내린 뒤 2→1 순서, `db-backups/20261215-ongoing-auto/APPLIED.md`.
 - 12/15 새벽 운영 DB 3건(총괄 판단, 백업·지문·되돌리기 SQL은 `db-backups/20261215-*`). 01:17 일정 끝냄·기록·종류 되돌리기 막기(`op_internal` `c1a98e30`, `kind_op` `269a1da3`). 01:40께 날짜만 되돌릴 때 순서(`tu_edit_internal_v1` `40c317a4`). 01:48 후기 판 순번(전역 시퀀스와 트리거, 함수 `44254566`·`c0a7b910`·`a6a7caf0`).
