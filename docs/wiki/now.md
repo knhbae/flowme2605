@@ -2,7 +2,8 @@
 
 ## 한눈에 (2026-12-21, 한국 시각)
 
-- **10:55 운영판은 `b09e4e9c`다**(배포 `dpl_4QuHBRip…`, BUILD `7zBXIKeg…`). Flow 탭 시뮬레이션 수정 묶음이다. 완료 수 한 가지 표기, 밀린 일 날짜, 멈춘 Flow 다시 시작하기, 검색 로딩·실패·빈 상태, 토스트가 탭 바 위로, 폴더 메뉴 'Flow로 보내기'. FLOW_V12 안에서 나가고 DB 변경은 없다. 되돌리기: `c35a784e`(`dpl_D6eRk38Y…`) promote. 다음: PC Flow 탭 배치 C(Codex 리뷰 중).
+- **12:20 운영판은 `ed272049`다**(배포 `dpl_4use1MNf…`, BUILD `27fF7WC3…`). 마우스 PC(1024px 이상)의 Flow 탭이 목록 칸 + 읽기 칸(최대 700px) + 단계·팁 옆 패널로 바뀐다. 제목 나눔·줄 제한·10단계 접기, 필터 선택 해제, 날짜 옮기기 규칙, 모달 포커스, 저장 안 한 팁 초안 보호도 들어갔다. 스위치 FLOWME_ALPHA_TU_FLOW_PC(FLOW_V12 안, 폰은 그대로), DB 변경 없음. 되돌리기: 스위치 제거 후 재배포 또는 `b09e4e9c`(`dpl_4QuHBRip…`) promote. 다음: 팁 인라인 미리보기, 카드의 반복 줄·바로 완료, 오늘 탭 PC 휠.
+- 앞 판: **10:55 운영판은 `b09e4e9c`다**(배포 `dpl_4QuHBRip…`, BUILD `7zBXIKeg…`). Flow 탭 시뮬레이션 수정 묶음이다. 완료 수 한 가지 표기, 밀린 일 날짜, 멈춘 Flow 다시 시작하기, 검색 로딩·실패·빈 상태, 토스트가 탭 바 위로, 폴더 메뉴 'Flow로 보내기'. FLOW_V12 안에서 나가고 DB 변경은 없다. 되돌리기: `c35a784e`(`dpl_D6eRk38Y…`) promote. 다음: PC Flow 탭 배치 C(Codex 리뷰 중).
 - **07:15 운영판은 `c35a784e`다**(배포 `dpl_D6eRk38Y…`, BUILD `CYiACgh4…`). 시작한 Flow는 Flow 페이지·Flow 탭 카드 ····단계 시트의 '그만두기' 하나로 잠시 멈추거나 폴더째 휴지통으로 보낸다(지울 개수를 먼저 보여 주고, 바뀌면 다시 확인). 되돌리기: `eed2760b`(`dpl_CGUnrost…`) promote.
 - 앞 판: - **06:25 운영판은 `eed2760b`다**(배포 `dpl_CGUnrost…`, BUILD `NKII6zNV…`). 공개 목록 밖 Flow(링크 공유 등)를 시작했으면 앱 안 Flow 페이지가 '공개가 끝났어요' 대신 내가 받은 내용을 보여 준다. 되돌리기: `9bd1e20a`(`dpl_7y1PnNCk…`) promote. 다음: '그만두기' 입구 하나(리뷰 중).
 - 앞 판: - **05:20 운영판은 `9bd1e20a`다**(배포 `dpl_7y1PnNCk…`, BUILD `iryAfVuo…`). v12 다듬기: 오늘 탭 Flow 줄의 'N일째 · 팁 N개 ›'가 제목 칸 안으로, Flow 폴더 머리에 '오늘: 단계 ›'. 되돌리기: `0ca8449e`(`dpl_9ojrkKAd…`) promote.
