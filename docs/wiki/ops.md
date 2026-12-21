@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/22 한국 시각)
 
-Vercel 운영판은 **`08466f7c`**이다(12/22 04:45, dpl_BzyN4Q6i…). 앱만 직전 판으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`08466f7c`**이다(12/22 05:45, dpl_5dgjykXK…, 스위치 FLOWME_ALPHA_TU_RULEFIX2 켬). 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/22 05:45 `08466f7c` | 같은 커밋, FLOWME_ALPHA_TU_RULEFIX2 켬(모든 계정): 받은 Flow 멈추기·다시 시작, 하는 중 되돌리기 | dpl_BzyN4Q6i… promote | DB 변경 없음 |
 | 12/22 04:45 `08466f7c` | 다른 날에 쓰기(FLOWME_ALPHA_TU_ADD_OTHER_DAY 켬, 미리보기 계정만). 모든 계정: 되돌리기는 이 화면을 연 뒤의 변경만 | `23631c8f` (dpl_7DuMB1Q3…) promote 또는 스위치 끄고 재배포(되돌리기 범위는 앱 복귀로만 돌아감) | DB 변경 없음 |
 | 12/22 03:35 `23631c8f` | 규칙 감사 2차 첫 조각. 늘 켜짐: 늦은 '하는 중' 시작 되돌리기는 다른 기기의 멈춤·재개를 지킴, 보류된 되돌리기 재시도. FLOWME_ALPHA_TU_RULEFIX2(꺼짐): 받은 Flow 다시 시작, Date A '하는 중' 되돌리기 | `30897160` (dpl_Cut4cpZv…) promote | 03:20 함수 4개(`rulefix2_state_v1`) 먼저 적용, 옛 앱과 맞물림. DB까지 되돌릴 때는 스위치를 끈 앱에서 rollback.sql(`db-backups/20261222-rulefix2-state/APPLIED.md`) |
 | 12/22 01:40 `30897160` | 규칙 감사 1차 수정(시간표 해제·긴 제목·폴더 바꾸기 보호, 안 되는 버튼 숨김). 스위치 없음, 모두에게 켜짐 | `7ace9ccd` (dpl_526oPNfU…) promote | DB 변경 없음 |
