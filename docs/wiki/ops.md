@@ -1,11 +1,12 @@
 # Alpha 운영
 
-## 운영·되돌리기 (12/20 한국 시각)
+## 운영·되돌리기 (12/21 한국 시각)
 
-Vercel 운영판은 **`ed272049`**다(12/21 12:20). 앱만 직전 판으로 돌릴 때는 `b09e4e9c`(dpl_4QuHBRip…)를 선택하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`7ace9ccd`**다(12/21 20:30, dpl_526oPNfU…). 앱만 직전 판으로 돌릴 때는 `ed272049`(dpl_4use1MNf…)를 선택하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/21 20:30 `7ace9ccd` | 끝낸 일 폴더 바꾸기(FLOWME_ALPHA_TU_ORGANIZE_DONE) | `ed272049` (dpl_4use1MNf…) 또는 스위치 끄고 재배포 | DB 변경 없음 |
 | 12/21 12:20 `ed272049` | PC Flow 탭 배치 C(FLOWME_ALPHA_TU_FLOW_PC, FLOW_V12 안) | `b09e4e9c` (dpl_4QuHBRip…) 또는 스위치 제거 후 재배포 | DB 변경 없음 |
 | 12/21 10:55 `b09e4e9c` | Flow 탭 시뮬레이션 수정(FLOW_V12 안) | `c35a784e` (dpl_D6eRk38Y…) | DB 변경 없음 |
 | 18:45 `654cc07f` | FLOW_PAGE_V9 · STEP_BRIDGE_V9 · FLOW_MANAGE_V9 | `e4a62bc0` (dpl_FGbhTcCD…) | DB 변경 없음 |
