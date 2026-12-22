@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/22 한국 시각)
 
-Vercel 운영판은 **`565fbfa9`**이다(12/22 11:57, dpl_Auoqv37i…, 스위치 FLOWME_ALPHA_TU_RULEFIX2 켬). 직전 판으로 돌릴 때는 `0bcbbb51`(dpl_9YtvamRu…)를 promote한다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`8367771b`**이다(12/22 15:15, dpl_2RN81L5x…, 스위치 FLOWME_ALPHA_TU_RULEFIX2와 FLOWME_ALPHA_TU_REPEAT_ADD 켬). 직전 판으로 돌릴 때는 `565fbfa9`(dpl_Auoqv37i…)를 promote하고, 다음 배포 전에 FLOWME_ALPHA_TU_REPEAT_ADD 값을 지운다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/22 15:15 `8367771b` | 반복을 다른 날에도(FLOWME_ALPHA_TU_REPEAT_ADD 켬, 모든 계정) | `565fbfa9` (dpl_Auoqv37i…) promote, 환경변수 제거 | DB 변경 없음 |
 | 12/22 11:57 `565fbfa9` | PC 휠, 하루 메모 겹침(모양만, 모든 계정) | `0bcbbb51` (dpl_9YtvamRu…) promote | DB 변경 없음 |
 | 12/22 10:50 `0bcbbb51` | 되돌리기 고침(모든 계정, 스위치 없음) | `08466f7c` (dpl_5dgjykXK…) promote | DB 변경 없음 |
 | 12/22 05:45 `08466f7c` | 같은 커밋, FLOWME_ALPHA_TU_RULEFIX2 켬(모든 계정): 받은 Flow 멈추기·다시 시작, 하는 중 되돌리기 | dpl_BzyN4Q6i… promote | DB 변경 없음 |
