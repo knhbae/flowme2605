@@ -1,11 +1,13 @@
 # Alpha 운영
 
-## 운영·되돌리기 (12/22 한국 시각)
+## 운영·되돌리기 (12/23 한국 시각)
 
-Vercel 운영판은 **`2976598e`**이다(12/22 22:29, dpl_DVNfD12v…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD다. 직전 판으로 돌릴 때는 `13f08e63`(dpl_7WGZLmVT…)을 promote하고, 다음 배포 전에 FLOWME_ALPHA_TU_FOLDER_MERGE와 FLOWME_ALPHA_TU_REPEAT_RECORD 값을 지운다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`0a37c003`**이다(12/23 00:25, dpl_Hi6veeuW…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `2976598e`(dpl_DVNfD12v…)를 promote하고, 다음 배포 전에 FLOWME_ALPHA_TU_REPEAT_LINK와 FLOWME_ALPHA_TU_QUIET 값을 지운다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/23 00:25 `0a37c003` | 새 모양 첫 조각(FLOWME_ALPHA_TU_QUIET=row, 미리보기 계정), 추가한 반복의 기록(FLOWME_ALPHA_TU_REPEAT_LINK 켬, 모든 계정) | `2976598e` (dpl_DVNfD12v…) promote, 환경변수 두 개 제거 | DB는 그대로 둔다 |
+| 12/22 23:58 (DB만) | 할 일의 부가 값에 `from_repeat`을 받게 확인 함수 하나를 바꿈 | rollback SQL: 이 값을 가진 할 일이 있으면 스스로 멈춘다 | 데이터 변경 없음 |
 | 12/22 22:29 `2976598e` | 여러 줄 붙여 넣기 고침, 폴더 합치기(FLOWME_ALPHA_TU_FOLDER_MERGE 켬), 옮긴 반복의 기록(FLOWME_ALPHA_TU_REPEAT_RECORD 켬), 모든 계정 | `13f08e63` (dpl_7WGZLmVT…) promote, 환경변수 두 개 제거 | 18:13에 설치한 합치기 함수를 쓰기 시작 |
 | 12/22 19:03 `13f08e63` | 옮긴 회차 다시 옮기기, 폴더 바꾸기(FLOWME_ALPHA_TU_RULEFIX2B 켬, 모든 계정) | `98e9a262` (dpl_BSHcRHEZ…) promote, 환경변수 제거 | 16:10에 설치한 새 함수를 쓰기 시작 |
 | 12/22 18:13 (DB만) | 새 함수 `flowme_tu_folder_merge_v1` 8개 설치. 앱에서는 아직 쓰지 않음 | rollback SQL: 새 합치기만 닫음 | 새 함수만, 기존 함수·데이터 변경 없음 |
