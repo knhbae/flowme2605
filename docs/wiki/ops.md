@@ -6,6 +6,7 @@ Vercel 운영판은 **`98e9a262`**이다(12/22 15:47, dpl_BSHcRHEZ…, 스위치
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/22 18:13 (DB만) | 새 함수 `flowme_tu_folder_merge_v1` 8개 설치. 앱에서는 아직 쓰지 않음 | rollback SQL: 새 합치기만 닫음 | 새 함수만, 기존 함수·데이터 변경 없음 |
 | 12/22 16:10 (DB만) | 새 함수 `flowme_tu_place_v1` 11개 설치. 앱에서는 아직 쓰지 않음 | rollback SQL: 새 이동만 닫음 | 새 함수만, 기존 함수·데이터 변경 없음 |
 | 12/22 15:47 `98e9a262` | 위 할 일을 오늘에서 빼기(FLOWME_ALPHA_TU_PARENT_WHEN 켬, 모든 계정) | `8367771b` (dpl_2RN81L5x…) promote, 환경변수 제거 | DB 변경 없음 |
 | 12/22 15:15 `8367771b` | 반복을 다른 날에도(FLOWME_ALPHA_TU_REPEAT_ADD 켬, 모든 계정) | `565fbfa9` (dpl_Auoqv37i…) promote, 환경변수 제거 | DB 변경 없음 |
