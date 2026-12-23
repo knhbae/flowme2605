@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/23 한국 시각)
 
-Vercel 운영판은 **`343cc588`**이다(12/23 09:26, dpl_AKRhoywZ…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `35008f86`(dpl_ESR9kGqN…)을 promote하고 QUIET 값을 row,today로 바꾼다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`b804502d`**이다(12/23 13:26, dpl_66KkaRKQ…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `343cc588`(dpl_AKRhoywZ…)을 promote한다. 환경변수는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/23 13:26 `b804502d` | 쓰는 줄이 키보드에 가려지던 문제 고침(모든 계정) | `343cc588` (dpl_AKRhoywZ…) promote | DB 변경 없음. 앱보다 먼저 넣어 둔 함수: 10:12 하위로 넣기·떼기, 12:47 반복의 폴더 옮기기(앱에서 아직 쓰지 않음) |
 | 12/23 09:26 `343cc588` | 새 모양 손짓·횟수·폴더 목록(QUIET=row,today,touch,folder, 미리보기 계정), 자세히에서 지울 때 오류 고침(모든 계정) | `35008f86` (dpl_ESR9kGqN…) promote, QUIET 값을 row,today로 | DB 변경 없음 |
 | 12/23 08:02 `35008f86` | 새 모양에서 지난 날 보기, 한꺼번에 날짜 옮기기 고침(모든 계정) | `84aef241` (dpl_AQrtyyqc…) promote | DB 변경 없음 |
 | 12/23 03:45 `84aef241` | 새 모양 둘째 조각(FLOWME_ALPHA_TU_QUIET=row,today, 미리보기 계정), 화면을 못 불러왔을 때 다시 열기 | `0a37c003` (dpl_Hi6veeuW…) promote, QUIET 값을 row로 | DB 변경 없음. 02:52에 옮기기 확인 함수 하나를 넓혀 둠(앱에서 아직 쓰지 않음) |
