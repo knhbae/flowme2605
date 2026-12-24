@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/23 한국 시각)
 
-Vercel 운영판은 **`c8fcd985`**이다(12/24 21:04, dpl_9dfV5sQW…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder,rest,time,detail,sheet, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `769bf84a`(dpl_9n4YbEbK…)을 promote한다. 그 배포에는 그때의 스위치(sheet 없음)가 들어 있다. 이어서 새로 배포할 때는 FLOWME_ALPHA_TU_QUIET 값을 다시 본다. DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`7a48c99e`**이다(12/24 22:47, dpl_G55NaxNp…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder,rest,time,detail,sheet,pc, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `c8fcd985`(dpl_9dfV5sQW…)을 promote한다. 그 배포에는 그때의 스위치(pc 없음)가 들어 있다. 이어서 새로 배포할 때는 FLOWME_ALPHA_TU_QUIET 값을 다시 본다. DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/24 22:47 `7a48c99e` | PC 오늘의 새 모양(QUIET에 pc) | `c8fcd985` (dpl_9dfV5sQW…) promote | DB 변경 없음 |
 | 12/24 21:04 `c8fcd985` | 폰 새 모양의 작은 창들(QUIET에 sheet), 언제 → 반복, 하위 간격 | `769bf84a` (dpl_9n4YbEbK…) promote | DB 변경 없음 |
 | 12/24 16:58 `769bf84a` | 폰 새 모양의 할 일 자세히(QUIET에 detail) | `1d9492c5` (dpl_BgnvkL8n…) promote | DB 변경 없음 |
 | 12/24 13:19 `1d9492c5` | 폰 새 모양의 시간표(QUIET에 time), 0시부터 그린 시간표에 놓은 줄이 6시간 밀리던 것 | `92daa31b` (dpl_CZE58fNn…) promote | DB 변경 없음 |
