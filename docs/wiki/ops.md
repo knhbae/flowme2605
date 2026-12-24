@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/23 한국 시각)
 
-Vercel 운영판은 **`54b3e3e5`**이다(12/24 08:29, dpl_FBSisF2D…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `33a9c6ed`(dpl_BDxh9gc8…)을 promote한다. 환경변수와 DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`92daa31b`**이다(12/24 10:54, dpl_CZE58fNn…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder,rest, 미리보기 계정만)다. 직전 판으로 돌릴 때는 `54b3e3e5`(dpl_FBSisF2D…)을 promote한다. 그 배포에는 그때의 스위치(rest 없음)가 들어 있다. 이어서 새로 배포할 때는 FLOWME_ALPHA_TU_QUIET 값을 다시 본다. DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/24 10:54 `92daa31b` | 폰 새 모양의 설정·찾기·캘린더(QUIET에 rest), 반복을 만들지 못했을 때의 글 | `54b3e3e5` (dpl_FBSisF2D…) promote | DB 변경 없음 |
 | 12/24 08:29 `54b3e3e5` | 폰 새 모양의 한 줄 쓰기 막대, 새 줄에서 반복을 고른 뒤 계속 쓰기 | `33a9c6ed` (dpl_BDxh9gc8…) promote | DB 변경 없음 |
 | 12/24 07:30 `33a9c6ed` | 두 기기가 고친 할 일의 장소·링크·목표, 새로고침이 끊은 링크 | `d826cd5e` (dpl_98dunwHB…) promote | DB 변경 없음 |
 | 12/24 06:14 `d826cd5e` | 줄 사이의 선 없음(새 모양), 두 기기와 한 반복의 글, 새 줄의 시간 고르기 | `2bf41ce6` (dpl_8ou7GuDx…) promote | DB 변경 없음 |
