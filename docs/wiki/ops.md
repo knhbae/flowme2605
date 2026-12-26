@@ -2,10 +2,11 @@
 
 ## 운영·되돌리기 (12/23 한국 시각)
 
-Vercel 운영판은 **`1f95ac39`**이다(12/26 17:36, dpl_HTgHk9SA…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder,rest,time,detail,sheet,pc,pcfolder,subdrag,pcrest,mid, 미리보기 계정만), FLOWME_ALPHA_TU_START_CAL(값 enabled, 모든 계정과 공개 페이지)다. 직전 판으로 돌릴 때는 `e4a9f2a9`(dpl_22w2F2eY…)을 promote한다. 그 배포에는 지금과 같은 스위치가 들어 있다. 이어서 새로 배포할 때는 FLOWME_ALPHA_TU_QUIET 값을 다시 본다. DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
+Vercel 운영판은 **`426f76ee`**이다(12/26 22:01, dpl_8j2WV5Da…). 켜진 스위치는 FLOWME_ALPHA_TU_RULEFIX2, FLOWME_ALPHA_TU_RULEFIX2B, FLOWME_ALPHA_TU_REPEAT_ADD, FLOWME_ALPHA_TU_PARENT_WHEN, FLOWME_ALPHA_TU_FOLDER_MERGE, FLOWME_ALPHA_TU_REPEAT_RECORD, FLOWME_ALPHA_TU_REPEAT_LINK, FLOWME_ALPHA_TU_QUIET(값 row,today,touch,folder,rest,time,detail,sheet,pc,pcfolder,subdrag,pcrest,mid, 미리보기 계정만), FLOWME_ALPHA_TU_START_CAL(값 enabled, 모든 계정과 공개 페이지)다. 직전 판으로 돌릴 때는 `1f95ac39`(dpl_HTgHk9SA…)을 promote한다. 그 배포에는 FLOW_LOOK이 없는 스위치가 들어 있다. 이어서 새로 배포할 때는 FLOWME_ALPHA_TU_QUIET 값을 다시 본다. DB는 그대로 둔다. `7d1ed0ed`가 없는 판(`2976598e`과 그 앞)으로 돌리면 반복에 이어 둔 할 일의 장소·목표·링크 고치기만 거절된다. 더 앞 판은 아래 표를 본다. 규칙 2차 스위치만 끌 때는 dpl_BzyN4Q6i…(같은 커밋)를 promote한다. 환경변수는 그대로 남으므로 다음 배포 전에 값도 지운다. 앱만 직전 커밋으로 돌릴 때는 `23631c8f`(dpl_7DuMB1Q3…)를 promote하고 DB는 그대로 둔다. 표의 배포 ID는 앞부분만 적었다. 실행 전 `vercel ls`에서 전체 ID와 커밋을 대조한다.
 
 | 배포 | 켠 기능 | 앱 복귀 대상 | DB와 중단 순서 |
 |---|---|---|---|
+| 12/26 22:01 `426f76ee` | Flow 첫 화면 새 모양(FLOW_LOOK), 옛 화면 코드 정리 | `1f95ac39` (dpl_HTgHk9SA…) promote | 변경 없음 |
 | 12/26 17:36 `1f95ac39` | PC 캘린더 새 모양, 폰 목록 튐과 시간표 목표 숫자 | `e4a9f2a9` (dpl_22w2F2eY…) promote | 변경 없음 |
 | 12/26 09:10 `e4a9f2a9` | 시작 날짜 창의 달력, 태블릿·좁은 창의 새 모양 | `2ffdcfce` (dpl_B7wVJs6m…) promote. 시작 재시도 문제가 돌아옴 | 변경 없음 |
 | 12/26 05:45 `2ffdcfce` | PC 찾기·설정·캘린더 새 모양, 숫자 목표 한 번에 1씩, 창에 쓰던 글, 빠진 기능 자리 | `40aaaa83` (dpl_7T4imjAA…) promote. 창에 남은 쓰던 글이 보이지 않음 | 변경 없음 |
